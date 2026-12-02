@@ -26,6 +26,13 @@ use serde::Deserialize;
 /// [`ensure_voice`] for forks, self-hosting, or a CDN (e.g. Cloudflare R2).
 pub const DEFAULT_BASE_URL: &str = "https://github.com/bogdanr/fono-voice/releases/download";
 
+/// Default mirror base URL for the pinyin table. It lives on the
+/// `quantumblow/fono-voice` fork, which publishes the `pinyin-1` release,
+/// while voices and dictionaries still come from the upstream mirror. An
+/// explicit `[tts.local].base_url` overrides both.
+pub const PINYIN_DEFAULT_BASE_URL: &str =
+    "https://github.com/quantumblow/fono-voice/releases/download";
+
 /// The embedded catalog, parsed once on demand via [`catalog`].
 const CATALOG_JSON: &str = include_str!("../voices/catalog.json");
 
@@ -325,7 +332,10 @@ pub async fn ensure_voice(
         std::fs::read(path).ok().as_deref().and_then(read_phoneme_type).as_deref() == Some("pinyin")
     });
     if pinyin {
-        Box::pin(ensure_pinyin(voices_dir, base)).await?;
+        // The pinyin table has its own mirror default (the fork publishes
+        // `pinyin-1`); an explicit base URL still wins for both.
+        let pinyin_base = base_url.unwrap_or(PINYIN_DEFAULT_BASE_URL);
+        Box::pin(ensure_pinyin(voices_dir, pinyin_base)).await?;
     } else if let Some(espeak_voice) = espeak_voice_for(voice, config.as_deref())? {
         Box::pin(ensure_dict(&espeak_voice, voices_dir, base)).await?;
     }
@@ -587,6 +597,14 @@ mod tests {
         assert_eq!(
             asset_url("https://example.test/dl", "ort-1.24.2", "v.ort"),
             "https://example.test/dl/ort-1.24.2/v.ort"
+        );
+    }
+
+    #[test]
+    fn pinyin_table_defaults_to_the_fork_mirror() {
+        assert!(
+            PINYIN_DEFAULT_BASE_URL.ends_with("quantumblow/fono-voice/releases/download"),
+            "the pinyin table is hosted on the fork: {PINYIN_DEFAULT_BASE_URL}"
         );
     }
 

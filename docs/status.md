@@ -35,8 +35,10 @@ gate.
 
 ### Next
 
-1. Upload `zh_pinyin.bin` + `NOTICE` to the fono-voice mirror (release
-   `pinyin-1`) and record them in its manifest.
+1. Publish `zh_pinyin.bin` + `NOTICE` on the upstream fono-voice mirror
+   (`pinyin-1`). The `quantumblow/fono-voice` fork release is live, its manifest
+   indexes the table, and Fono's pinyin-table default points at the fork while
+   voices still come from the upstream mirror.
 2. Kokoro `v1.1-zh` as a quality tier: Bopomofo vocabulary, tone sandhi and
    erhua.
 
