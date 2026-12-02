@@ -203,4 +203,16 @@ if ! verify "${LIB_PATH}" "${EXPECTED_SHA}"; then
 fi
 
 echo "fetch-onnxruntime: verified ${LIB_PATH}" >&2
+# `ort-sys` bundles this static library into its rlib, and Cargo tracks only
+# the env var path, not the archive's bytes. Drop the cached `ort-sys`
+# artefacts after a *fresh* library so the next build links the new operators
+# instead of the previous rlib (this bit us once: the binary kept the old
+# DequantizeLinear set after the archive was rebuilt).
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -d "${ROOT_DIR}/target" ]; then
+	find "${ROOT_DIR}/target" -path '*/deps/libort_sys-*.rlib' -delete 2>/dev/null || true
+	find "${ROOT_DIR}/target" -path '*/deps/libort_sys-*.rmeta' -delete 2>/dev/null || true
+	find "${ROOT_DIR}/target" -path '*/.fingerprint/ort-sys-*' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+	echo "fetch-onnxruntime: cleared cached ort-sys artefacts; the next build links this library" >&2
+fi
 ( cd "${CACHE_DIR}" && pwd )
