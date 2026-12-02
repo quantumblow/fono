@@ -583,6 +583,42 @@ mod tests {
         assert!(read_style(&bad).is_err(), "short file must error");
     }
 
+    /// Full Chinese pipeline against the real v1.1-zh `.ort` model, a Chinese
+    /// style pack and the pinyin table, including `ort` inference. Ignored by
+    /// default: needs the converted model artefact and a linked runtime. Run
+    /// with:
+    ///
+    /// ```text
+    /// ORT_LIB_LOCATION=target/onnxruntime-1.24.2/x86_64-unknown-linux-gnu \
+    /// FONO_TEST_KOKORO_ZH_ORT=dev/kokoro-zh-audition/ort/kokoro-v1.1-zh-int8.ort \
+    /// FONO_TEST_KOKORO_ZH_STYLE=dev/kokoro-zh-audition/wav/../voices/zf_001.bin \
+    /// FONO_TEST_PINYIN_TABLE=dev/pinyin-table/zh_pinyin.bin \
+    ///   cargo test -p fono-tts --features tts-local -- --ignored kokoro_local_synthesizes_zh_audio
+    /// ```
+    #[test]
+    #[ignore = "needs the converted zh .ort model + a style pack + a linked runtime"]
+    fn kokoro_local_synthesizes_zh_audio() {
+        let model = std::env::var("FONO_TEST_KOKORO_ZH_ORT").expect("FONO_TEST_KOKORO_ZH_ORT");
+        let style = std::env::var("FONO_TEST_KOKORO_ZH_STYLE").expect("FONO_TEST_KOKORO_ZH_STYLE");
+        let table_path = std::env::var("FONO_TEST_PINYIN_TABLE").expect("FONO_TEST_PINYIN_TABLE");
+        let dir = std::env::temp_dir().join("fono-kokoro-engine-zh");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(&table_path, dir.join(crate::pinyin::TABLE_FILE)).expect("stage table");
+        let table = crate::pinyin::PinyinTable::load_cached(&dir).expect("load table");
+        let engine = KokoroLocal::load(model, style, KokoroFrontend::PinyinZhuyin { table })
+            .expect("load KokoroLocal zh");
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let audio = rt
+            .block_on(engine.synthesize("今天天气很好，我们一起去公园散步。", None, None))
+            .expect("synthesize");
+        assert_eq!(audio.sample_rate, SAMPLE_RATE);
+        assert!(audio.pcm.len() > SAMPLE_RATE as usize / 2, "expected >0.5s");
+        let peak = audio.pcm.iter().fold(0.0_f32, |m, &s| m.max(s.abs()));
+        assert!(peak > 0.01, "output PCM is near-silent (peak {peak})");
+        assert!(peak <= 1.5, "output PCM wildly out of range (peak {peak})");
+    }
+
     /// Full pipeline against the real Kokoro `.ort` model + a voice style pack,
     /// including `ort` inference. Ignored by default: needs the converted model
     /// artefact, a style pack, an `en_dict`, and a linked runtime, none present
