@@ -143,7 +143,7 @@ preserved on purpose) with descriptive names
 The difficult-sentence fixtures live in `tests/fixtures/tts/sentences.toml`
 — tongue-twisters, numbers/dates/units, acronyms, Romanian diacritics,
 and mixed-language sentences (English tech terms inside Romanian, the
-coding-agent case). Kokoro is English-only, so the Romanian matrix is
+coding-agent case). Kokoro covers English and Chinese, so the Romanian matrix is
 Piper + Supertonic automatically.
 
 ## Adding a new fixture

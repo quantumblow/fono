@@ -42,6 +42,13 @@ BUILD_DIR="${BUILD_DIR:-${OUT_DIR}/build}"
 # opt back in (e.g. on a non-minimal build) and measure the delta.
 USE_XNNPACK="${USE_XNNPACK:-0}"
 PYTHON="${PYTHON:-python3}"
+# Microsoft deleted its onnxruntime GitHub repository in November 2026, so the
+# source now comes from the surviving public mirror of the same tag. Override
+# with ORT_REPO_URL to build from another copy.
+ORT_REPO_URL="${ORT_REPO_URL:-https://github.com/syntax-syndicate/onnxruntime.git}"
+# Full commit for tag v1.24.2 on that mirror; a tag alone is movable, so the
+# clone is checked against this before it is built.
+ORT_COMMIT="${ORT_COMMIT:-058787ceead760166e3c50a0a4cba8a833a6f53f}"
 
 if [ ! -f "$OPS_CONFIG" ]; then
     echo "ERROR: ops.config not found at $OPS_CONFIG" >&2
@@ -55,12 +62,18 @@ mkdir -p "$OUT_DIR"
 if [ ! -d "$SRC_DIR/.git" ]; then
     echo "cloning onnxruntime $ORT_TAG (shallow, with submodules)"
     git clone --depth 1 --branch "$ORT_TAG" --recurse-submodules --shallow-submodules \
-        https://github.com/microsoft/onnxruntime.git "$SRC_DIR"
+        "$ORT_REPO_URL" "$SRC_DIR"
 else
     echo "reusing onnxruntime checkout at $SRC_DIR"
     git -C "$SRC_DIR" fetch --depth 1 origin "$ORT_TAG"
     git -C "$SRC_DIR" checkout "$ORT_TAG"
     git -C "$SRC_DIR" submodule update --init --recursive --depth 1
+fi
+have_commit="$(git -C "$SRC_DIR" rev-parse HEAD 2>/dev/null || true)"
+if [ "$have_commit" != "$ORT_COMMIT" ]; then
+    echo "ERROR: onnxruntime checkout is ${have_commit:-missing}, expected $ORT_COMMIT." >&2
+    echo "       A mirror tag moved; inspect the source before building it." >&2
+    exit 8
 fi
 
 # --- 2. Minimal static build ----------------------------------------------

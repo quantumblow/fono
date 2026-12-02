@@ -300,16 +300,14 @@ async fn run_backend_language(
     sentences: &[Sentence],
     stt: Option<&dyn SpeechToText>,
 ) -> Result<BackendResult> {
-    // Kokoro is English-only (ADR 0033); surface Romanian as informational.
-    if backend == "kokoro" && lang != "en" {
+    // Kokoro covers English and Chinese (ADR 0033); other languages are
+    // informational.
+    if backend == "kokoro" && lang != "en" && lang != "zh" {
         return Ok(BackendResult {
             backend: backend.to_string(),
             language: lang.to_string(),
             supported: false,
-            note: Some(
-                "Kokoro has no Romanian voice; compare Romanian on Piper vs Supertonic."
-                    .to_string(),
-            ),
+            note: Some(format!("Kokoro has no {lang} voice; compare it on Piper vs Supertonic.")),
             disk_footprint_bytes: 0,
             rss_peak_kib: read_vmhwm_kib(),
             voices: Vec::new(),
@@ -607,6 +605,7 @@ fn default_catalog_voices(backend: &str, lang: &str) -> Vec<String> {
         ("piper", "en") => vec!["en_US-amy-medium".to_string()],
         ("piper", "ro") => vec!["ro_RO-mihai-medium".to_string()],
         ("kokoro", "en") => vec!["af_heart".to_string(), "am_michael".to_string()],
+        ("kokoro", "zh") => vec!["zf_088".to_string(), "zm_082".to_string()],
         _ => Vec::new(),
     }
 }

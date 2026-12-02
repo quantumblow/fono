@@ -30,7 +30,7 @@ set -eu
 
 ORT_VERSION="${ORT_VERSION:-1.24.2}"
 RELEASE_TAG="${RELEASE_TAG:-onnxruntime-${ORT_VERSION}}"
-BASE_URL="${BASE_URL:-https://github.com/bogdanr/fono-voice/releases/download}"
+BASE_URL="${BASE_URL:-https://github.com/quantumblow/fono-voice/releases/download}"
 
 # Resolve the host target triple (the asset is per-triple).
 TRIPLE="${TARGET:-}"
@@ -88,13 +88,21 @@ fi
 # below is re-pinned to the new `raw_sha256` from each sha-<triple>.txt. This
 # lib is a strict superset of the Supertonic-era one, so it still loads every
 # voice + the wake stack + Supertonic, and now the ReDimNet2 speaker models.
+# KOKORO v1.1-zh REBUILD (2026-12-02): the Chinese Kokoro int8 graph unions
+# DequantizeLinear(13), sequence ops (ConcatFromSequence, SequenceAt,
+# SequenceEmpty, SequenceInsert, SplitToSequence), TopK(11), Loop(16),
+# ScatterElements(16), RandomUniformLike(1), and newer-type If/Identity/
+# ScatterND. The Linux and Windows triples were rebuilt by fono-voice's
+# build-onnxruntime workflow and re-pinned below. The macOS rows still point at
+# the previous library: those runners were unavailable for this rebuild, so
+# macOS cannot load the Chinese Kokoro model until they are rebuilt.
 sha_for_triple() {
 	case "$1" in
 	x86_64-unknown-linux-gnu)
-		echo "3b324a9a46cd9f3b41fa4d051cf90303c069c6d99c4ac44bdde743b58fdbd451"
+		echo "9d9f76b285e87f99fda01bed0a5f9ce95d8d99f9c5ba7e77e8853bebdee832cf"
 		;;
 	aarch64-unknown-linux-gnu)
-		echo "71421eb9a006d42e80f22ff8b86030569db76a934b0d567f8cbee636296530a5"
+		echo "cc5992bacc84f01ced42b6f144945c3fae389b714c0e2e0ae04649fc582533d7"
 		;;
 	aarch64-apple-darwin)
 		echo "be9b1db2bbc2bdcd514032983da7d3db9f19557fb08772bead9489367463a67d"
@@ -103,7 +111,7 @@ sha_for_triple() {
 		echo "5c9136439fe6d29f80f441d925bff725c75cd211501537888b42270bf7f931f2"
 		;;
 	x86_64-pc-windows-msvc)
-		echo "d4a8b27573bc86a35655b2eb6f56c2cfe49f01d5fb6bfc37ad6ca4a8d3a0a857"
+		echo "53648ebf99900d51609d98671dfad9f04c39a49a2b13ec0ea833f23bbddc9ae5"
 		;;
 	*)
 		echo ""
@@ -195,4 +203,16 @@ if ! verify "${LIB_PATH}" "${EXPECTED_SHA}"; then
 fi
 
 echo "fetch-onnxruntime: verified ${LIB_PATH}" >&2
+# `ort-sys` bundles this static library into its rlib, and Cargo tracks only
+# the env var path, not the archive's bytes. Drop the cached `ort-sys`
+# artefacts after a *fresh* library so the next build links the new operators
+# instead of the previous rlib (this bit us once: the binary kept the old
+# DequantizeLinear set after the archive was rebuilt).
+ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+if [ -d "${ROOT_DIR}/target" ]; then
+	find "${ROOT_DIR}/target" -path '*/deps/libort_sys-*.rlib' -delete 2>/dev/null || true
+	find "${ROOT_DIR}/target" -path '*/deps/libort_sys-*.rmeta' -delete 2>/dev/null || true
+	find "${ROOT_DIR}/target" -path '*/.fingerprint/ort-sys-*' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+	echo "fetch-onnxruntime: cleared cached ort-sys artefacts; the next build links this library" >&2
+fi
 ( cd "${CACHE_DIR}" && pwd )

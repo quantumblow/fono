@@ -8,19 +8,21 @@
 //! the language data, like the espeak dictionaries (ADR 0033).
 //!
 //! The table format is little-endian and documented in
-//! `scripts/gen-pinyin-table.py`; the same table drives a future Kokoro
-//! Chinese encoder, so it stores tones rather than model ids.
+//! `scripts/gen-pinyin-table.py`; the same table drives the Kokoro Chinese
+//! encoder (`zhuyin`), so it stores tones rather than model ids.
 
 use std::collections::HashMap;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
-/// One unit of text as the voice sees it: a TONE3 pinyin syllable to split,
-/// or a literal token (punctuation, a Latin letter, a space) to emit as-is.
+/// One unit of text as the voice sees it: a TONE3 pinyin syllable to split
+/// (with the Han character it came from, so tone sandhi can recognise `一`
+/// and `不`), or a literal token (punctuation, a Latin letter, a space) to
+/// emit as-is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reading {
-    Syllable(String),
+    Syllable { syllable: String, source: char },
     Literal(String),
 }
 
@@ -52,6 +54,14 @@ const INITIALS: [&str; 23] = [
 const GROUP_END: [&str; 5] = ["1", "2", "3", "4", "5"];
 const GROUP_END_PUNCT: [char; 16] =
     ['，', '。', '！', '？', '、', '：', '；', '—', '…', ',', '.', '!', '?', ':', ';', ' '];
+
+/// Punctuation the front end turns into a literal token. Superset of the
+/// group-ending set: quotes and brackets pause the reading but are not group
+/// ends for Piper's padding rule.
+fn is_literal_punct(c: char) -> bool {
+    GROUP_END_PUNCT.contains(&c)
+        || matches!(c, '「' | '」' | '『' | '』' | '《' | '》' | '【' | '】' | '（' | '）' | '．')
+}
 
 impl PinyinTable {
     /// Parse the on-the-wire table produced by `scripts/gen-pinyin-table.py`.
@@ -216,7 +226,7 @@ pub fn expand(readings: &[Reading]) -> Vec<String> {
     let mut out = Vec::with_capacity(readings.len() * 2);
     for reading in readings {
         match reading {
-            Reading::Syllable(syllable) => {
+            Reading::Syllable { syllable, .. } => {
                 if let Some((initial, final_part, tone)) = split_syllable(syllable) {
                     out.push(initial);
                     out.push(final_part);
@@ -454,14 +464,20 @@ impl PinyinTable {
                     }
                 }
                 if let Some((len, ids)) = hit {
-                    for &idx in ids {
-                        out.push(Reading::Syllable(self.syllable(idx).to_string()));
+                    for (k, &idx) in ids.iter().enumerate() {
+                        out.push(Reading::Syllable {
+                            syllable: self.syllable(idx).to_string(),
+                            source: chars[i + k],
+                        });
                     }
                     i += len;
                     continue;
                 }
                 match self.single.get(&c) {
-                    Some(&idx) => out.push(Reading::Syllable(self.syllable(idx).to_string())),
+                    Some(&idx) => out.push(Reading::Syllable {
+                        syllable: self.syllable(idx).to_string(),
+                        source: c,
+                    }),
                     None => UNKNOWN_HAN.call_once(|| {
                         tracing::warn!(
                             "pinyin table has no reading for a Han character; skipping it"
@@ -470,7 +486,7 @@ impl PinyinTable {
                 }
             } else if c.is_ascii_alphabetic() {
                 out.push(Reading::Literal(c.to_ascii_lowercase().to_string()));
-            } else if c.is_whitespace() || GROUP_END_PUNCT.contains(&c) {
+            } else if c.is_whitespace() || is_literal_punct(c) {
                 out.push(Reading::Literal(c.to_string()));
             }
             i += 1;
@@ -566,7 +582,7 @@ mod tests {
 
     #[test]
     fn expands_syllables_and_literals_into_tokens() {
-        let rs = vec![Reading::Syllable("ni3".into()), Reading::Literal("，".into())];
+        let rs = vec![syl("ni3", '你'), Reading::Literal("，".into())];
         assert_eq!(expand(&rs), vec!["n", "i", "3", "，"]);
     }
 
@@ -580,10 +596,14 @@ mod tests {
         }
     }
 
+    fn syl(text: &str, source: char) -> Reading {
+        Reading::Syllable { syllable: text.into(), source }
+    }
+
     fn table() -> PinyinTable {
         let syls: &[&str] = &[
             "yin2", "hang2", "chang2", "cheng2", "zhang3", "de5", "nian2", "er4", "ling2", "liu4",
-            "yi1", "san1", "wu3", "shi2", "bai3", "dian3", "fen1", "zhi1", "qi1",
+            "yi1", "san1", "wu3", "shi2", "bai3", "dian3", "fen1", "zhi1", "qi1", "ni3",
         ];
         let singles: &[(char, u16)] = &[
             ('银', 0),
@@ -604,6 +624,7 @@ mod tests {
             ('分', 16),
             ('之', 17),
             ('七', 18),
+            ('你', 19),
         ];
         PinyinTable::from_bytes(&fixture_bytes(
             syls,
@@ -619,16 +640,35 @@ mod tests {
     }
 
     #[test]
+    fn readings_carry_their_source_characters() {
+        assert_eq!(
+            table().readings("银行"),
+            vec![syl("yin2", '银'), syl("hang2", '行')],
+            "a phrase hit pairs each syllable with its own character"
+        );
+        assert_eq!(
+            table().readings("你"),
+            vec![syl("ni3", '你')],
+            "a single-character reading carries that character"
+        );
+    }
+
+    #[test]
     fn phrase_table_wins_polyphones() {
         let t = table();
-        assert_eq!(
-            t.readings("银行"),
-            vec![Reading::Syllable("yin2".into()), Reading::Syllable("hang2".into())]
-        );
-        assert_eq!(
-            t.readings("长城"),
-            vec![Reading::Syllable("chang2".into()), Reading::Syllable("cheng2".into())]
-        );
+        assert_eq!(t.readings("银行"), vec![syl("yin2", '银'), syl("hang2", '行')]);
+        assert_eq!(t.readings("长城"), vec![syl("chang2", '长'), syl("cheng2", '城')]);
+    }
+
+    #[test]
+    fn quotes_and_brackets_are_readings() {
+        for c in ['「', '」', '『', '』', '《', '》', '【', '】', '（', '）'] {
+            assert_eq!(
+                table().readings(&c.to_string()),
+                vec![Reading::Literal(c.to_string())],
+                "{c} must reach the zhuyin encoder"
+            );
+        }
     }
 
     #[test]

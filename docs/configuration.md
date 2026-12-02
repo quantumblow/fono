@@ -545,10 +545,10 @@ Voices are addressed by **positional gendered labels** — `Female 1`,
 `Male 2` — never the cryptic, backend-specific ids (`alloy`, an
 ElevenLabs/Cartesia UUID, `af_heart`). Each TTS backend exposes a short
 curated palette; the label is just a stable position *within a gender*,
-so an existing voice (e.g. Kokoro's `af_heart`, or the new male English
-voices `am_michael` / `bm_lewis`) keeps its intrinsic name and is merely
-*addressed* by label. Run `fono voices list` to see the active backend's
-palette with each label, its intrinsic id, and gender.
+so an existing voice (e.g. Kokoro's `af_heart`, the Chinese `zf_074`, or
+the new male English voices `am_michael` / `bm_lewis`) keeps its intrinsic
+name and is merely *addressed* by label. Run `fono voices list` to see the
+active backend's palette with each label, its intrinsic id, and gender.
 
 ```toml
 [mcp]

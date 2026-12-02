@@ -69,6 +69,8 @@ pub mod piper;
 pub mod supertonic;
 #[cfg(feature = "tts-local")]
 pub mod voices;
+#[cfg(feature = "tts-local")]
+pub mod zhuyin;
 
 pub use factory::build_tts;
 pub use pieces::{synthesize_arriving_text, synthesize_in_pieces, Pieces};
