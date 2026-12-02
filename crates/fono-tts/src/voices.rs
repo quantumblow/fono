@@ -102,9 +102,22 @@ pub struct Voice {
     /// neutral unless declared.
     #[serde(default)]
     pub gender: Option<String>,
+    /// Kokoro model family: `"kokoro-v1"` (IPA, espeak) or
+    /// `"kokoro-v1.1-zh"` (Bopomofo, pinyin). Absent for Piper voices, which
+    /// carry their phoneme map in the sidecar.
+    #[serde(default)]
+    pub vocab: Option<String>,
 }
 
 impl Voice {
+    /// True when this voice's front end is pinyin → Bopomofo rather than
+    /// espeak IPA, which means it needs the downloaded pinyin table and no
+    /// `<lang>_dict`.
+    #[must_use]
+    pub fn uses_pinyin_frontend(&self) -> bool {
+        self.vocab.as_deref() == Some("kokoro-v1.1-zh")
+    }
+
     /// Perceived gender for this voice, for the friendly voice palette.
     ///
     /// Uses the explicit `gender` field when present; otherwise derives it
@@ -325,21 +338,34 @@ pub async fn ensure_voice(
         None => None,
     };
     // A pinyin voice never calls espeak: it needs the shared pinyin table
-    // instead of a per-language `<lang>_dict`. Everything else phonemizes with
-    // espeak-ng: Piper declares its voice in the sidecar, Kokoro in the
+    // instead of a per-language `<lang>_dict`. Piper's sidecar declares the
+    // vocabulary (and older Chinese sidecars omit `phoneme_type`, so the
+    // vocabulary heuristic decides); Kokoro declares the family in the
     // catalog.
-    let pinyin = config.as_deref().is_some_and(|path| {
-        std::fs::read(path).ok().as_deref().and_then(read_phoneme_type).as_deref() == Some("pinyin")
-    });
+    let pinyin = match config.as_deref() {
+        Some(path) => {
+            let bytes = std::fs::read(path)
+                .with_context(|| format!("read voice config {}", path.display()))?;
+            voice_needs_pinyin(voice, Some(&bytes))?
+        }
+        None => voice_needs_pinyin(voice, None)?,
+    };
     if pinyin {
-        // The pinyin table has its own mirror default (the fork publishes
-        // `pinyin-1`); an explicit base URL still wins for both.
-        let pinyin_base = base_url.unwrap_or(PINYIN_DEFAULT_BASE_URL);
-        Box::pin(ensure_pinyin(voices_dir, pinyin_base)).await?;
+        Box::pin(ensure_pinyin(voices_dir, base)).await?;
     } else if let Some(espeak_voice) = espeak_voice_for(voice, config.as_deref())? {
         Box::pin(ensure_dict(&espeak_voice, voices_dir, base)).await?;
     }
     Ok(VoicePaths { model, config, style })
+}
+
+/// Decide whether `voice` needs the pinyin table: a Piper sidecar's declared or
+/// inferred phoneme vocabulary wins when present, otherwise the catalog's
+/// Kokoro family decides.
+fn voice_needs_pinyin(voice: &Voice, config_bytes: Option<&[u8]>) -> Result<bool> {
+    if let Some(bytes) = config_bytes {
+        return Ok(crate::piper::PiperConfig::from_json(bytes)?.is_pinyin());
+    }
+    Ok(voice.uses_pinyin_frontend())
 }
 
 /// Determine the espeak-ng voice code a voice phonemizes with: from the
@@ -374,18 +400,6 @@ async fn ensure_dict(espeak_voice: &str, voices_dir: &Path, base_url: &str) -> R
     let espeak_dir = voices_dir.join("espeak");
     fetch_asset(&dict.asset, &dict.release_tag, base_url, &espeak_dir).await?;
     Ok(())
-}
-
-/// Extract the declared `phoneme_type` from a Piper `.onnx.json` config.
-fn read_phoneme_type(config_bytes: &[u8]) -> Option<String> {
-    #[derive(Deserialize)]
-    struct ConfigPhonemeType {
-        phoneme_type: Option<String>,
-    }
-    serde_json::from_slice::<ConfigPhonemeType>(config_bytes)
-        .ok()
-        .and_then(|c| c.phoneme_type)
-        .filter(|v| !v.is_empty())
 }
 
 /// Extract the `espeak.voice` code from a Piper `.onnx.json` config, if any.
@@ -438,6 +452,27 @@ async fn fetch_asset(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn fixture_voice(
+        engine: &str,
+        language: &str,
+        vocab: Option<&str>,
+        config: Option<Asset>,
+    ) -> Voice {
+        Voice {
+            name: format!("{language}-fixture"),
+            engine: engine.into(),
+            language: language.into(),
+            ort_version: "1.24.2".into(),
+            release_tag: "ort-1.24.2".into(),
+            model: Asset { file: "m.ort".into(), sha256: "0".repeat(64), size: 1 },
+            config,
+            style: None,
+            espeak_voice: None,
+            gender: None,
+            vocab: vocab.map(str::to_string),
+        }
+    }
 
     #[test]
     fn embedded_catalog_parses_and_is_nonempty() {
@@ -601,6 +636,51 @@ mod tests {
     }
 
     #[test]
+    fn kokoro_entries_declare_a_vocab() {
+        for v in catalog().unwrap() {
+            if v.engine == "kokoro" {
+                let vocab = v.vocab.as_deref().unwrap_or_else(|| panic!("{} has no vocab", v.name));
+                assert!(
+                    matches!(vocab, "kokoro-v1" | "kokoro-v1.1-zh"),
+                    "{} has unknown vocab {vocab}",
+                    v.name
+                );
+            } else {
+                assert!(v.vocab.is_none(), "{} is not Kokoro but declares a vocab", v.name);
+            }
+        }
+    }
+
+    #[test]
+    fn sidecar_without_phoneme_type_is_still_pinyin() {
+        // Older Chinese sidecars omit `phoneme_type`; the vocabulary still
+        // proves pinyin, so the table (not the espeak dictionary) must be
+        // fetched.
+        let json = br#"{"audio":{"sample_rate":22050},"espeak":{"voice":"zh"},
+            "phoneme_id_map":{"_":[0],"^":[1],"$":[2],"a":[3],"ai":[4],"zh":[5],
+                "ang":[6],"1":[7],"2":[8],"3":[9],"4":[10],"5":[11]}}"#;
+        let voice = fixture_voice(
+            "piper",
+            "zh",
+            None,
+            Some(Asset { file: "v.onnx.json".into(), sha256: "0".repeat(64), size: 1 }),
+        );
+        assert!(voice_needs_pinyin(&voice, Some(json)).unwrap(), "vocabulary must be enough");
+
+        let espeak = br#"{"audio":{"sample_rate":22050},"espeak":{"voice":"en"},
+            "phoneme_id_map":{"_":[0],"^":[1],"$":[2],"a":[3],"n":[4]}}"#;
+        assert!(!voice_needs_pinyin(&voice, Some(espeak)).unwrap());
+    }
+
+    #[test]
+    fn kokoro_vocab_selects_the_pinyin_table() {
+        let zh = fixture_voice("kokoro", "zh", Some("kokoro-v1.1-zh"), None);
+        assert!(voice_needs_pinyin(&zh, None).unwrap(), "v1.1-zh needs the pinyin table");
+        let en = fixture_voice("kokoro", "en", Some("kokoro-v1"), None);
+        assert!(!voice_needs_pinyin(&en, None).unwrap(), "v1.0 uses espeak");
+    }
+
+    #[test]
     fn pinyin_table_defaults_to_the_fork_mirror() {
         assert!(
             PINYIN_DEFAULT_BASE_URL.ends_with("quantumblow/fono-voice/releases/download"),
@@ -615,12 +695,6 @@ mod tests {
         assert_eq!(p.release_tag, "pinyin-1");
         assert_eq!(p.asset.sha256.len(), 64);
         assert!(p.asset.size > 100_000);
-    }
-
-    #[test]
-    fn phoneme_type_is_read_from_the_sidecar() {
-        assert_eq!(read_phoneme_type(br#"{"phoneme_type":"pinyin"}"#), Some("pinyin".into()));
-        assert_eq!(read_phoneme_type(br#"{"espeak":{"voice":"ro"}}"#), None);
     }
 
     /// A cached table whose hash matches the catalog is returned without any

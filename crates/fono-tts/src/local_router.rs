@@ -26,7 +26,7 @@ use fono_core::turn_trace::{current_instant, current_span};
 use serde_json::json;
 use whatlang::{Detector, Lang};
 
-use crate::kokoro::KokoroLocal;
+use crate::kokoro::{KokoroFrontend, KokoroLocal, KokoroVocab};
 use crate::piper::{PiperConfig, PiperLocal};
 use crate::traits::{TextToSpeech, TtsAudio};
 use crate::voices::Voice;
@@ -358,11 +358,30 @@ pub fn load_engine(voices_dir: &Path, voice: &Voice) -> Result<Arc<dyn TextToSpe
         if !style_path.is_file() {
             return Err(not_downloaded(voice, voices_dir));
         }
-        // The catalog declares the espeak accent for Kokoro (no sidecar);
-        // default to en-us so a malformed entry still phonemizes English.
-        let accent = voice.espeak_voice.clone().unwrap_or_else(|| "en-us".to_string());
-        let frontend =
-            crate::kokoro::KokoroFrontend::Espeak { voice: accent, data_dir: espeak_dir };
+        // The catalog declares the model family and the espeak accent for
+        // Kokoro (no sidecar). v1.0 phonemizes with espeak; v1.1-zh needs the
+        // downloaded pinyin table, and fails with an actionable message if the
+        // daemon has not fetched it yet.
+        let vocab = KokoroVocab::from_catalog(voice.vocab.as_deref().unwrap_or("kokoro-v1"))?;
+        let frontend = match vocab {
+            KokoroVocab::V1 => {
+                let accent = voice.espeak_voice.clone().unwrap_or_else(|| "en-us".to_string());
+                KokoroFrontend::Espeak { voice: accent, data_dir: espeak_dir }
+            }
+            KokoroVocab::V1_1Zh => {
+                let table =
+                    crate::pinyin::PinyinTable::load_cached(voices_dir).ok_or_else(|| {
+                        anyhow!(
+                            "kokoro Chinese voice {:?} needs the pinyin table, which is not \
+                         downloaded under {}; it is fetched automatically at daemon startup — \
+                         restart the daemon or check the logs / network",
+                            voice.name,
+                            voices_dir.display()
+                        )
+                    })?;
+                KokoroFrontend::PinyinZhuyin { table }
+            }
+        };
         let engine = KokoroLocal::load(&model_path, &style_path, frontend)?;
         return Ok(Arc::new(engine));
     }
@@ -516,6 +535,29 @@ mod tests {
         let def = voice("en_US-amy-medium", "en");
         // "xx" is not in the catalog; keep the default rather than erroring.
         assert_eq!(resolve_voice_for_lang(&def, false, Some("xx")).name, "en_US-amy-medium");
+    }
+
+    #[test]
+    fn zh_kokoro_load_without_table_errors() {
+        let dir = tempfile::tempdir().unwrap();
+        let voice: Voice = serde_json::from_value(serde_json::json!({
+            "name": "zf_fixture",
+            "engine": "kokoro",
+            "language": "zh",
+            "ort_version": "1.24.2",
+            "release_tag": "ort-1.24.2",
+            "vocab": "kokoro-v1.1-zh",
+            "model": { "file": "zh.ort", "sha256": "0".repeat(64), "size": 1 },
+            "style": { "file": "zf_fixture.style.bin", "sha256": "0".repeat(64), "size": 1 }
+        }))
+        .unwrap();
+        std::fs::write(dir.path().join("zh.ort"), b"not a model").unwrap();
+        std::fs::write(dir.path().join("zf_fixture.style.bin"), b"not a pack").unwrap();
+        let err = match load_engine(dir.path(), &voice) {
+            Ok(_) => panic!("missing table must error"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("pinyin table"), "{err}");
     }
 
     fn langs(list: &[&str]) -> Vec<String> {
