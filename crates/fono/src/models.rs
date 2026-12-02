@@ -686,6 +686,25 @@ mod tests {
         assert!(mb.unwrap() > 50, "expected the Piper Chinese voice size: {mb:?}");
     }
 
+    /// An explicit Chinese voice pins exactly that voice, so the download is
+    /// the shared model plus one 0.5 MB style pack, not the whole palette.
+    #[cfg(feature = "tts-local")]
+    #[test]
+    fn pinned_chinese_voice_selects_only_that_voice() {
+        let voices = resolve_local_tts_voices(
+            &fono_core::config::TtsLocal {
+                voice: "zf_074".into(),
+                engine: fono_core::config::TtsLocalEngine::Auto,
+                ..Default::default()
+            },
+            &["zh".to_string(), "en".to_string()],
+        )
+        .unwrap();
+        assert_eq!(voices.len(), 1, "a pin must not pull the whole palette");
+        assert_eq!(voices[0].name, "zf_074");
+        assert_eq!(voices[0].style.as_ref().unwrap().size, 522_240);
+    }
+
     /// Would this download be announced, given the rate measured by the
     /// decision point? Mirrors [`notify_download_started`]; `spent_secs` is
     /// the total time elapsed when the verdict is reached.
