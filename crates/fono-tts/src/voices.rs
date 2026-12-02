@@ -448,7 +448,11 @@ async fn fetch_asset(
     }
     let url = asset_url(base_url, release_tag, &asset.file);
     if let Err(first) = fono_download::download(&url, &dest, &asset.sha256).await {
-        if base_url.trim_end_matches('/') == FALLBACK_BASE_URL.trim_end_matches('/') {
+        // Only the project's default fork URL falls back upstream. An explicit
+        // `[tts.local].base_url` override (or a test's unroutable URL) is
+        // honoured exactly, so it cannot silently fetch from another host.
+        let default_base = base_url.trim_end_matches('/') == DEFAULT_BASE_URL.trim_end_matches('/');
+        if !default_base {
             return Err(first).with_context(|| format!("download voice asset {url}"));
         }
         let fallback = asset_url(FALLBACK_BASE_URL, release_tag, &asset.file);
@@ -767,6 +771,26 @@ mod tests {
             "the upstream mirror is the fallback: {FALLBACK_BASE_URL}"
         );
         assert_ne!(DEFAULT_BASE_URL, FALLBACK_BASE_URL);
+    }
+
+    #[test]
+    fn voice_asset_file_names_are_ascii() {
+        for v in catalog().unwrap() {
+            let mut files = vec![&v.model.file];
+            if let Some(c) = &v.config {
+                files.push(&c.file);
+            }
+            if let Some(s) = &v.style {
+                files.push(&s.file);
+            }
+            for file in files {
+                assert!(
+                    file.is_ascii(),
+                    "{} asset {file:?} is not ASCII; release assets are stored ASCII-only",
+                    v.name
+                );
+            }
+        }
     }
 
     #[test]

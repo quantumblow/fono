@@ -259,10 +259,12 @@ mod tests {
         let primary = Arc::new(FakePrimary { called: AtomicBool::new(false) });
         // An unroutable mirror base URL guarantees the voice download fails,
         // so the non-English path deterministically takes the warn-and-skip
-        // branch without depending on the network or on-disk assets.
+        // branch without depending on the network or on-disk assets. A unique
+        // directory keeps one run's leftovers from satisfying the next.
+        let voices_dir = tempfile::tempdir().expect("temp voices dir").keep();
         let wrapper = EnglishOnlyFallback::new(
             primary.clone(),
-            std::env::temp_dir().join("fono-english-only-fallback-test"),
+            voices_dir,
             Some("http://127.0.0.1:1/never".to_string()),
             &langs(languages),
         );

@@ -707,12 +707,12 @@
       "ort_version": "1.24.2",
       "release_tag": "ort-1.24.2",
       "model": {
-        "file": "pt_PT-tugão-medium.ort",
+        "file": "pt_PT-tugao-medium.ort",
         "sha256": "f633f7088f7dd30ee0ce8ec3830c327f669e4b67fc8c8401ee4a57b96ca1993b",
         "size": 63745280
       },
       "config": {
-        "file": "pt_PT-tugão-medium.onnx.json",
+        "file": "pt_PT-tugao-medium.onnx.json",
         "sha256": "fe0918dfc0f1a89264a6eea4afe8e95d8e9fed3cc6c81b5c2f87fcb2b50c7320",
         "size": 5026
       }
