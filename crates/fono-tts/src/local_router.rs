@@ -374,7 +374,14 @@ pub fn load_engine(voices_dir: &Path, voice: &Voice) -> Result<Arc<dyn TextToSpe
     let cfg_bytes = std::fs::read(&config_path)
         .map_err(|e| anyhow!("read voice config {}: {e}", config_path.display()))?;
     let piper_cfg = PiperConfig::from_json(&cfg_bytes)?;
-    let engine = PiperLocal::load(&model_path, piper_cfg, espeak_dir)?;
+    // A missing table must not fail the router: the pinyin voice then fails
+    // per utterance with an actionable error, and other languages keep working.
+    let pinyin = if piper_cfg.is_pinyin() {
+        crate::pinyin::PinyinTable::load_cached(voices_dir)
+    } else {
+        None
+    };
+    let engine = PiperLocal::load(&model_path, piper_cfg, espeak_dir, pinyin)?;
     Ok(Arc::new(engine))
 }
 
