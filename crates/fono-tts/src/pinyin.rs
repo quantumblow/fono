@@ -16,11 +16,13 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 
-/// One unit of text as the voice sees it: a TONE3 pinyin syllable to split,
-/// or a literal token (punctuation, a Latin letter, a space) to emit as-is.
+/// One unit of text as the voice sees it: a TONE3 pinyin syllable to split
+/// (with the Han character it came from, so tone sandhi can recognise `一`
+/// and `不`), or a literal token (punctuation, a Latin letter, a space) to
+/// emit as-is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reading {
-    Syllable(String),
+    Syllable { syllable: String, source: char },
     Literal(String),
 }
 
@@ -216,7 +218,7 @@ pub fn expand(readings: &[Reading]) -> Vec<String> {
     let mut out = Vec::with_capacity(readings.len() * 2);
     for reading in readings {
         match reading {
-            Reading::Syllable(syllable) => {
+            Reading::Syllable { syllable, .. } => {
                 if let Some((initial, final_part, tone)) = split_syllable(syllable) {
                     out.push(initial);
                     out.push(final_part);
@@ -454,14 +456,20 @@ impl PinyinTable {
                     }
                 }
                 if let Some((len, ids)) = hit {
-                    for &idx in ids {
-                        out.push(Reading::Syllable(self.syllable(idx).to_string()));
+                    for (k, &idx) in ids.iter().enumerate() {
+                        out.push(Reading::Syllable {
+                            syllable: self.syllable(idx).to_string(),
+                            source: chars[i + k],
+                        });
                     }
                     i += len;
                     continue;
                 }
                 match self.single.get(&c) {
-                    Some(&idx) => out.push(Reading::Syllable(self.syllable(idx).to_string())),
+                    Some(&idx) => out.push(Reading::Syllable {
+                        syllable: self.syllable(idx).to_string(),
+                        source: c,
+                    }),
                     None => UNKNOWN_HAN.call_once(|| {
                         tracing::warn!(
                             "pinyin table has no reading for a Han character; skipping it"
@@ -566,7 +574,7 @@ mod tests {
 
     #[test]
     fn expands_syllables_and_literals_into_tokens() {
-        let rs = vec![Reading::Syllable("ni3".into()), Reading::Literal("，".into())];
+        let rs = vec![syl("ni3", '你'), Reading::Literal("，".into())];
         assert_eq!(expand(&rs), vec!["n", "i", "3", "，"]);
     }
 
@@ -580,10 +588,14 @@ mod tests {
         }
     }
 
+    fn syl(text: &str, source: char) -> Reading {
+        Reading::Syllable { syllable: text.into(), source }
+    }
+
     fn table() -> PinyinTable {
         let syls: &[&str] = &[
             "yin2", "hang2", "chang2", "cheng2", "zhang3", "de5", "nian2", "er4", "ling2", "liu4",
-            "yi1", "san1", "wu3", "shi2", "bai3", "dian3", "fen1", "zhi1", "qi1",
+            "yi1", "san1", "wu3", "shi2", "bai3", "dian3", "fen1", "zhi1", "qi1", "ni3",
         ];
         let singles: &[(char, u16)] = &[
             ('银', 0),
@@ -604,6 +616,7 @@ mod tests {
             ('分', 16),
             ('之', 17),
             ('七', 18),
+            ('你', 19),
         ];
         PinyinTable::from_bytes(&fixture_bytes(
             syls,
@@ -619,16 +632,24 @@ mod tests {
     }
 
     #[test]
+    fn readings_carry_their_source_characters() {
+        assert_eq!(
+            table().readings("银行"),
+            vec![syl("yin2", '银'), syl("hang2", '行')],
+            "a phrase hit pairs each syllable with its own character"
+        );
+        assert_eq!(
+            table().readings("你"),
+            vec![syl("ni3", '你')],
+            "a single-character reading carries that character"
+        );
+    }
+
+    #[test]
     fn phrase_table_wins_polyphones() {
         let t = table();
-        assert_eq!(
-            t.readings("银行"),
-            vec![Reading::Syllable("yin2".into()), Reading::Syllable("hang2".into())]
-        );
-        assert_eq!(
-            t.readings("长城"),
-            vec![Reading::Syllable("chang2".into()), Reading::Syllable("cheng2".into())]
-        );
+        assert_eq!(t.readings("银行"), vec![syl("yin2", '银'), syl("hang2", '行')]);
+        assert_eq!(t.readings("长城"), vec![syl("chang2", '长'), syl("cheng2", '城')]);
     }
 
     #[test]
