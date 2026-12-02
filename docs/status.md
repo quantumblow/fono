@@ -1,6 +1,50 @@
 # Fono — Project Status
 Last updated: 2026-12-02
 
+## 2026-12-02 — Chinese replies move to an audited Kokoro voice tier
+
+Chinese assistant replies now default to Kokoro `v1.1-zh` instead of the single
+Piper `chaowen` voice. Six timbres ship on one shared int8 model (~120 MB,
+Apache-2.0, >100 hours of professional Chinese); `chaowen` remains a 63 MB
+alternative when pinned.
+
+- Voices, chosen from the audition: `zf_074` (child-like), `zf_048` (gentle),
+  `zf_088` (news), `zm_037` (gentle male), `zm_082` (normal male), `zm_029`
+  (deep news male). Labels are positional; with only Chinese active they are
+  `Female 1–3` / `Male 1–3`.
+- The front end reuses the downloaded pinyin table, splits each reading into
+  initial/final/tone, and encodes it as Bopomofo for the model. The 3–3 and
+  一/不 tone rules apply first; readings carry their source character so `医生`
+  stays `yi1` while `一天` becomes `yi4`.
+- Audition evidence: all 100 Chinese packs synthesised the fixed sentence
+  `今天天气很好，我们一起去公园散步，然后回家吃饭。`; F0 and speech rate ranked
+  each archetype; all 18 shortlist WAVs round-tripped verbatim through
+  `whisper-large-v3-turbo`.
+- The Chinese int8 graph needs operators the shipped minimal runtime lacked
+  (`DequantizeLinear(13)`, sequence ops, `Loop`, `TopK`). The runtime was
+  rebuilt from the unioned op set: Linux x86_64/aarch64 and Windows. Building
+  also exposed that Microsoft deleted its onnxruntime GitHub repository in
+  November 2026, so the build script now clones the surviving public mirror of
+  the same tag. macOS rows still point at the previous library until those
+  runners are available.
+- The fork now hosts the `ort-1.24.2`, `espeak-ng-1.52` and rebuilt
+  `onnxruntime-1.24.2` assets, and `DEFAULT_BASE_URL` folds back to one fork
+  URL. `ensure_voice` detects pinyin with `PiperConfig::is_pinyin`, so sidecars
+  without `phoneme_type` fetch the table.
+
+Verified on this host: `你好，今天天气怎么样？` through the default config with
+`zf_074` pinned round-tripped verbatim; English still uses v1.0 Kokoro; pinned
+`chaowen` still speaks. Size: release-slim 26,553,664 B (25.32 MiB) against the
+28 MiB gate, with the rebuilt runtime.
+
+### Next
+
+1. Rebuild the macOS runtime libraries when runners are available, then re-pin
+   their SHA rows.
+2. Finish the upstream `origin/main` sync (TODO 1–3); it was deliberately out of
+   scope this session.
+3. Erhua remains deferred; the round trip did not need it.
+
 ## 2026-12-02 — Chinese assistant replies speak locally
 
 Local TTS now speaks Chinese. Assistant replies were silent on the local engine:

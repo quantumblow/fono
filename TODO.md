@@ -27,13 +27,14 @@ a Rust 1.100 toolchain bump, and cloud-service failover.
 
 ## Chinese TTS follow-ups
 
-- [ ] **Next session, priority:** Kokoro `v1.1-zh` as the default Chinese voice,
-  six audited voices (a clearly child-like male replaces the gentle-male slot).
-  Design: `docs/plans/2026-12-02-kokoro-v1.1-zh-voices-design.md`; ADR 0044.
-- [ ] If the fork mirrors the other mirror releases (`ort-1.24.2`,
-  `espeak-ng-1.52`, `onnxruntime-*`), fold `PINYIN_DEFAULT_BASE_URL` back into
-  `DEFAULT_BASE_URL`.
-- [ ] Optional: make `ensure_voice`'s pinyin detection use
+- [x] **Done 2026-12-02:** Kokoro `v1.1-zh` shipped as the default Chinese
+  voice with six audited voices (a clearly child-like male replaces the
+  gentle-male slot). Design:
+  `docs/plans/2026-12-02-kokoro-v1.1-zh-voices-design.md`; ADR 0044.
+- [x] **Done 2026-12-02:** the fork mirrors the other mirror releases
+  (`ort-1.24.2`, `espeak-ng-1.52`, `onnxruntime-*`), and the download constants
+  are folded into one `DEFAULT_BASE_URL`.
+- [x] **Done 2026-12-02:** `ensure_voice` detects pinyin with
   `PiperConfig::is_pinyin`, so a sidecar without `phoneme_type` fetches the
   table instead of the espeak dictionary.
 

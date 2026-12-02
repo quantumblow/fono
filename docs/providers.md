@@ -642,22 +642,36 @@ of their own (e.g. an Anthropic-only setup: STT + LLM, no TTS) usable
 end-to-end. `fono doctor` reports this as an informational line, not a
 warning.
 
-**Local engines.** Chinese works through Piper's `zh_CN-chaowen-medium` voice.
-The voice is trained on pinyin initials, finals and tone digits rather than
-espeak-ng IPA, so Fono turns Han text into those syllables and downloads a
-compact pinyin table (`zh_pinyin.bin`, about 334 KB of MIT-licensed pinyin data)
-on first use alongside the voice. Polyphones are resolved from a pruned phrase
-list (`银行` is `yin2 hang2`, not `yin2 xing2`); digits are read as Chinese
-numbers. `chaowen` is the only Piper Chinese voice whose training data is
-licensed for distribution, so it is the only one in the catalog.
+**Local engines.** Chinese now defaults to Kokoro `v1.1-zh`: six voices on one
+shared int8 model (~120 MB, Apache-2.0, trained on >100 hours of professional
+Chinese). Chinese text is turned into pinyin readings from the same compact
+table the Piper voice uses (`zh_pinyin.bin`, about 334 KB of MIT-licensed
+pinyin data), then into the Bopomofo initials, finals and tone digits the
+model expects, with the 3–3 and 一/不 tone rules applied. Polyphones are
+resolved from a pruned phrase list (`银行` is `yin2 hang2`, not `yin2 xing2`);
+digits are read as Chinese numbers.
+
+The six voices are addressed positionally. With only Chinese active they are
+**Female 1** (child-like), **Female 2** (gentle) and **Female 3** (normal news
+reader), then **Male 1** (gentle), **Male 2** (normal) and **Male 3** (deep news
+voice). With English active too, the English voices come first in the palette,
+so the Chinese set appears as `Female 5`–`Female 7` and `Male 3`–`Male 5`.
+`fono voices list` shows the labels beside the intrinsic ids (`zf_074`, …). Pin
+one explicitly with `[tts.local].voice = "zf_074"`; that downloads only its
+0.5 MB style pack on top of the shared model.
+
+Piper's `zh_CN-chaowen-medium` (63 MB) remains in the catalog as the small
+alternative: pin `[tts.local].engine = "piper"` (and optionally its voice) to
+use it. `chaowen` is the only Piper Chinese voice whose training data is
+licensed for distribution.
 
 The default binaries bundle three on-device TTS engines,
 selected via `[tts.local].engine` (`auto` | `piper` | `kokoro` | `supertonic`):
-**Kokoro** (highest-quality English, six voices on one shared model), **Piper**
-(42 voices across 38 languages), and **Supertonic** (opt-in: one shared pack
-serving 31 languages in 10 voices at 44.1 kHz). `auto` routes English to
-Kokoro and other languages to Piper; pinning `supertonic` downloads its pack
-on the daemon's next start.
+**Kokoro** (highest-quality English and Chinese; six voices per family on one
+shared model), **Piper** (42 voices across 38 languages), and **Supertonic**
+(opt-in: one shared pack serving 31 languages in 10 voices at 44.1 kHz).
+`auto` routes English and Chinese to Kokoro and other languages to Piper;
+pinning `supertonic` downloads its pack on the daemon's next start.
 
 | Backend       | Type       | Default model       | Endpoint                                               | Auth header                  |
 |---------------|------------|---------------------|--------------------------------------------------------|------------------------------|
