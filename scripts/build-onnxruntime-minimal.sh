@@ -42,6 +42,10 @@ BUILD_DIR="${BUILD_DIR:-${OUT_DIR}/build}"
 # opt back in (e.g. on a non-minimal build) and measure the delta.
 USE_XNNPACK="${USE_XNNPACK:-0}"
 PYTHON="${PYTHON:-python3}"
+# Microsoft deleted its onnxruntime GitHub repository in November 2026, so the
+# source now comes from the surviving public mirror of the same tag. Override
+# with ORT_REPO_URL to build from another copy.
+ORT_REPO_URL="${ORT_REPO_URL:-https://github.com/syntax-syndicate/onnxruntime.git}"
 
 if [ ! -f "$OPS_CONFIG" ]; then
     echo "ERROR: ops.config not found at $OPS_CONFIG" >&2
@@ -55,7 +59,7 @@ mkdir -p "$OUT_DIR"
 if [ ! -d "$SRC_DIR/.git" ]; then
     echo "cloning onnxruntime $ORT_TAG (shallow, with submodules)"
     git clone --depth 1 --branch "$ORT_TAG" --recurse-submodules --shallow-submodules \
-        https://github.com/microsoft/onnxruntime.git "$SRC_DIR"
+        "$ORT_REPO_URL" "$SRC_DIR"
 else
     echo "reusing onnxruntime checkout at $SRC_DIR"
     git -C "$SRC_DIR" fetch --depth 1 origin "$ORT_TAG"
