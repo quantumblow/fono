@@ -33,9 +33,10 @@ alternative when pinned.
   without `phoneme_type` fetch the table.
 
 Verified on this host: `你好，今天天气怎么样？` through the default config with
-`zf_074` pinned round-tripped verbatim; English still uses v1.0 Kokoro; pinned
-`chaowen` still speaks. Size: release-slim 26,553,664 B (25.32 MiB) against the
-28 MiB gate, with the rebuilt runtime.
+`zf_074` pinned round-tripped verbatim, as did `九点见，我们就去休息。第一次到这里。`
+(the 九/就/第一次 cases a review caught). English still uses v1.0 Kokoro;
+pinned `chaowen` still speaks. Size: release-slim 26,553,696 B (25.32 MiB)
+against the 28 MiB gate, with the rebuilt runtime.
 
 ### Next
 
