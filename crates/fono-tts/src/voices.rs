@@ -213,11 +213,11 @@ pub fn for_language_engine(language: &str, engine: &str) -> Result<Option<Voice>
     Ok(catalog()?.into_iter().find(|v| v.language == language && v.engine == engine))
 }
 
-/// Voice for `language` under the `auto` engine policy: Kokoro speaks
-/// English (its voices are the highest-quality English ones in the catalog),
-/// Piper covers every other language. Falls back to Piper when the catalog
-/// has no Kokoro voice for the language, so a Kokoro-only language list never
-/// leaves an utterance voiceless.
+/// Voice for `language` under the `auto` engine policy: Kokoro speaks English
+/// and Chinese (its voices are the highest-quality ones in the catalog for
+/// both), Piper covers every other language. Falls back to Piper when the
+/// catalog has no Kokoro voice for the language, so a Kokoro-only language list
+/// never leaves an utterance voiceless.
 pub fn for_language_auto(language: &str) -> Result<Option<Voice>> {
     let voices = catalog()?;
     if let Some(v) = voices.iter().find(|v| v.language == language && v.engine == "kokoro") {
@@ -227,8 +227,9 @@ pub fn for_language_auto(language: &str) -> Result<Option<Voice>> {
 }
 
 /// Resolve a voice for `language` under an engine filter, where the literal
-/// filter `"auto"` selects the Kokoro-for-English / Piper-for-the-rest policy
-/// ([`for_language_auto`]) instead of a single pinned engine.
+/// filter `"auto"` selects the Kokoro-for-English-and-Chinese /
+/// Piper-for-the-rest policy ([`for_language_auto`]) instead of a single pinned
+/// engine.
 pub fn for_language_filtered(language: &str, filter: Option<&str>) -> Result<Option<Voice>> {
     match filter {
         Some("auto") => for_language_auto(language),
@@ -245,9 +246,9 @@ pub fn for_engine(engine: &str) -> Result<Vec<Voice>> {
 
 /// Build the local voice palette for the given active base languages
 /// (e.g. `["en", "ro"]`). Mirrors the engine policy — Kokoro voices for
-/// English, the Piper voice(s) for every other language — so the palette
-/// contains exactly the voices a user could actually be routed to, each
-/// tagged with its [`Gender`]. An empty `languages` slice includes every
+/// English and Chinese, the Piper voice(s) for every other language — so the
+/// palette contains exactly the voices a user could actually be routed to,
+/// each tagged with its [`Gender`]. An empty `languages` slice includes every
 /// catalog language. Order follows the catalog, which determines the
 /// positional labels ("Female 1", "Male 2", …).
 pub fn local_palette(languages: &[&str]) -> Result<Palette> {
@@ -258,8 +259,12 @@ pub fn local_palette(languages: &[&str]) -> Result<Palette> {
         if !active {
             continue;
         }
-        // Kokoro for English, Piper for the rest (ADR 0033).
-        let engine_ok = if v.language == "en" { v.engine == "kokoro" } else { v.engine == "piper" };
+        // Kokoro for English and Chinese, Piper for the rest (ADR 0033).
+        let engine_ok = if v.language == "en" || v.language == "zh" {
+            v.engine == "kokoro"
+        } else {
+            v.engine == "piper"
+        };
         if engine_ok {
             out.push(PaletteVoice::new(v.name.clone(), v.gender()));
         }
@@ -528,17 +533,6 @@ mod tests {
     }
 
     #[test]
-    fn all_kokoro_voices_share_one_model() {
-        let models: std::collections::BTreeSet<String> = catalog()
-            .unwrap()
-            .into_iter()
-            .filter(|v| v.engine == "kokoro")
-            .map(|v| v.model.file)
-            .collect();
-        assert_eq!(models.len(), 1, "every Kokoro voice must point at the same shared model");
-    }
-
-    #[test]
     fn kokoro_gender_is_derived_from_naming_convention() {
         for (name, expected) in [
             ("af_heart", Gender::Female),
@@ -681,6 +675,80 @@ mod tests {
     }
 
     #[test]
+    fn zh_kokoro_voices_are_present_and_ordered() {
+        let zh: Vec<Voice> = catalog()
+            .unwrap()
+            .into_iter()
+            .filter(|v| v.engine == "kokoro" && v.language == "zh")
+            .collect();
+        let names: Vec<&str> = zh.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["zf_074", "zf_048", "zf_088", "zm_037", "zm_082", "zm_029"],
+            "audition order: female child/gentle/news, male general/normal/deep"
+        );
+        for v in &zh {
+            assert_eq!(v.vocab.as_deref(), Some("kokoro-v1.1-zh"));
+            assert_eq!(v.model.file, "kokoro-v1.1-zh-int8.ort");
+            assert!(v.config.is_none(), "Kokoro voices have no Piper sidecar");
+            assert_eq!(v.style.as_ref().unwrap().file, format!("{}.style.bin", v.name));
+            assert_eq!(v.style.as_ref().unwrap().size, 522_240);
+            assert!(v.gender() != Gender::Neutral, "{} must be gendered", v.name);
+        }
+        assert_eq!(by_name("zf_074").unwrap().unwrap().gender(), Gender::Female);
+        assert_eq!(by_name("zm_029").unwrap().unwrap().gender(), Gender::Male);
+        // chaowen stays a pin-only Piper alternative.
+        let chaowen = by_name("zh_CN-chaowen-medium").unwrap().expect("chaowen stays");
+        assert_eq!(chaowen.engine, "piper");
+        assert!(chaowen.vocab.is_none());
+    }
+
+    #[test]
+    fn all_voices_of_one_kokoro_family_share_one_model() {
+        use std::collections::{BTreeMap, BTreeSet};
+        let mut families: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for v in catalog().unwrap().into_iter().filter(|v| v.engine == "kokoro") {
+            let vocab = v.vocab.expect("kokoro voice has a vocab");
+            families.entry(vocab).or_default().insert(v.model.file);
+        }
+        assert_eq!(families.len(), 2, "two Kokoro model families ship");
+        for (vocab, models) in &families {
+            assert_eq!(models.len(), 1, "every {vocab} voice must share one model");
+        }
+        assert_eq!(families["kokoro-v1"], BTreeSet::from(["kokoro-v1.0-q8f16.ort".to_string()]));
+        assert_eq!(
+            families["kokoro-v1.1-zh"],
+            BTreeSet::from(["kokoro-v1.1-zh-int8.ort".to_string()])
+        );
+    }
+
+    #[test]
+    fn auto_engine_prefers_kokoro_for_english_and_chinese() {
+        let en = for_language_auto("en").unwrap().expect("an English voice");
+        assert_eq!(en.engine, "kokoro", "auto must route English to Kokoro");
+        let zh = for_language_auto("zh").unwrap().expect("a Chinese voice");
+        assert_eq!(zh.engine, "kokoro", "auto must route Chinese to Kokoro");
+        assert_eq!(zh.vocab.as_deref(), Some("kokoro-v1.1-zh"));
+        let ro = for_language_auto("ro").unwrap().expect("a Romanian voice");
+        assert_eq!(ro.engine, "piper", "other languages stay on Piper");
+    }
+
+    #[test]
+    fn local_palette_for_chinese_is_six_kokoro_voices() {
+        let palette = local_palette(&["zh"]).unwrap();
+        let ids: Vec<&str> = palette.voices().iter().map(|v| v.backend_id.as_str()).collect();
+        assert_eq!(ids, vec!["zf_074", "zf_048", "zf_088", "zm_037", "zm_082", "zm_029"]);
+        assert_eq!(palette.by_label("Female 1").unwrap().backend_id, "zf_074");
+        assert_eq!(palette.by_label("Female 3").unwrap().backend_id, "zf_088");
+        assert_eq!(palette.by_label("Male 1").unwrap().backend_id, "zm_037");
+        assert_eq!(palette.by_label("Male 3").unwrap().backend_id, "zm_029");
+        assert!(
+            palette.voices().iter().all(|v| v.backend_id != "zh_CN-chaowen-medium"),
+            "chaowen is a pin, not part of the default palette"
+        );
+    }
+
+    #[test]
     fn pinyin_table_defaults_to_the_fork_mirror() {
         assert!(
             PINYIN_DEFAULT_BASE_URL.ends_with("quantumblow/fono-voice/releases/download"),
@@ -744,18 +812,6 @@ mod tests {
             .await
             .expect("cache hit must succeed without network");
         assert_eq!(got, dir.path().join("probe.bin"));
-    }
-
-    /// The `auto` engine policy: English prefers Kokoro (the highest-quality
-    /// English voices), everything else uses Piper so non-English languages
-    /// that Kokoro cannot speak still get a real voice.
-    #[test]
-    fn auto_engine_prefers_kokoro_for_english_and_piper_elsewhere() {
-        let en = for_language_auto("en").unwrap().expect("an English voice");
-        assert_eq!(en.engine, "kokoro", "auto must route English to Kokoro");
-        let zh = for_language_auto("zh").unwrap().expect("a Chinese voice");
-        assert_eq!(zh.engine, "piper", "auto must route Chinese to Piper");
-        assert_eq!(zh.name, "zh_CN-chaowen-medium");
     }
 
     /// A malformed catalog SHA-256 is rejected before any network attempt.

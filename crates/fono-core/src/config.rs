@@ -762,7 +762,7 @@ pub struct TtsLocal {
     /// Which on-device engine to use. `supertonic` (default) is one shared
     /// multilingual pack; `piper` / `kokoro` pin a per-language catalog
     /// engine and constrain voice selection to that engine's entries.
-    /// Kokoro is English-only; Piper covers the rest (ADR 0033).
+    /// Kokoro covers English and Chinese; Piper covers the rest (ADR 0033).
     #[serde(default, skip_serializing_if = "TtsLocalEngine::is_supertonic")]
     pub engine: TtsLocalEngine,
     /// Catalog voice id, e.g. `ro_RO-mihai-medium`. Empty = pick the
@@ -821,11 +821,11 @@ pub enum TtsLocalEngine {
     Supertonic,
     /// Pin the Piper engine (opt-in): per-language `.ort` voices.
     Piper,
-    /// Pin the Kokoro engine (opt-in): English-only.
+    /// Pin the Kokoro engine (opt-in): English and Chinese.
     Kokoro,
-    /// Per-utterance engine choice (opt-in): English goes to Kokoro, every
-    /// other language to Piper. Same catalog router as a pin, but the engine
-    /// follows each utterance's language instead of being fixed.
+    /// Per-utterance engine choice (opt-in): English and Chinese go to Kokoro,
+    /// every other language to Piper. Same catalog router as a pin, but the
+    /// engine follows each utterance's language instead of being fixed.
     Auto,
 }
 

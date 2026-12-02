@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "comment": "In-repo voice catalog for the local ONNX voice stack (ADR 0033). Each voice resolves to a pinned .ort model + .onnx.json config hosted by the fono-voice mirror as release assets tagged by ONNX Runtime ABI (release_tag). SHA-256s are verified on download; the base URL is overridable. Keep this in sync with bogdanr/fono-voice manifest.json. Engine policy: Kokoro for English, Piper for every other language. One default Piper voice per language; voices using control-flow ops unsupported by the minimal runtime are omitted (el,id,is,ml,ne,pt_BR,te).",
+  "comment": "In-repo voice catalog for the local ONNX voice stack (ADR 0033). Each voice resolves to a pinned .ort model + .onnx.json config hosted by the fono-voice mirror as release assets tagged by ONNX Runtime ABI (release_tag). SHA-256s are verified on download; the base URL is overridable. Keep this in sync with bogdanr/fono-voice manifest.json. Engine policy: Kokoro for English and Chinese, Piper for every other language. One default Piper voice per language; voices using control-flow ops unsupported by the minimal runtime are omitted (el,id,is,ml,ne,pt_BR,te).",
   "voices": [
     {
       "name": "ar_JO-kareem-medium",
@@ -232,6 +232,114 @@
       "style": {
         "file": "bm_lewis.style.bin",
         "sha256": "b8f671cef828c30e66fdf0b0756a76bba58f6bb3398cbbf27058642acbcedb97",
+        "size": 522240
+      }
+    },
+    {
+      "name": "zf_074",
+      "engine": "kokoro",
+      "language": "zh",
+      "vocab": "kokoro-v1.1-zh",
+      "ort_version": "1.24.2",
+      "release_tag": "ort-1.24.2",
+      "model": {
+        "file": "kokoro-v1.1-zh-int8.ort",
+        "sha256": "cee392c420133f9ccb13f1ba34724dc9ab736a5102c3f87e8a9d8a4d3dbe3211",
+        "size": 119691896
+      },
+      "style": {
+        "file": "zf_074.style.bin",
+        "sha256": "8e6726977c7494dfd567c580963630834c0971f66111e06c9467e6f7d912ea1e",
+        "size": 522240
+      }
+    },
+    {
+      "name": "zf_048",
+      "engine": "kokoro",
+      "language": "zh",
+      "vocab": "kokoro-v1.1-zh",
+      "ort_version": "1.24.2",
+      "release_tag": "ort-1.24.2",
+      "model": {
+        "file": "kokoro-v1.1-zh-int8.ort",
+        "sha256": "cee392c420133f9ccb13f1ba34724dc9ab736a5102c3f87e8a9d8a4d3dbe3211",
+        "size": 119691896
+      },
+      "style": {
+        "file": "zf_048.style.bin",
+        "sha256": "24e0aa66d1cb264e86adac5ea143f7fb0a9672a8b237ba1ad017aacc1fb0290a",
+        "size": 522240
+      }
+    },
+    {
+      "name": "zf_088",
+      "engine": "kokoro",
+      "language": "zh",
+      "vocab": "kokoro-v1.1-zh",
+      "ort_version": "1.24.2",
+      "release_tag": "ort-1.24.2",
+      "model": {
+        "file": "kokoro-v1.1-zh-int8.ort",
+        "sha256": "cee392c420133f9ccb13f1ba34724dc9ab736a5102c3f87e8a9d8a4d3dbe3211",
+        "size": 119691896
+      },
+      "style": {
+        "file": "zf_088.style.bin",
+        "sha256": "ee1e80cdeaffb55e1f6c41005c4966b8979b16bb808fa451739e06953d343c13",
+        "size": 522240
+      }
+    },
+    {
+      "name": "zm_037",
+      "engine": "kokoro",
+      "language": "zh",
+      "vocab": "kokoro-v1.1-zh",
+      "ort_version": "1.24.2",
+      "release_tag": "ort-1.24.2",
+      "model": {
+        "file": "kokoro-v1.1-zh-int8.ort",
+        "sha256": "cee392c420133f9ccb13f1ba34724dc9ab736a5102c3f87e8a9d8a4d3dbe3211",
+        "size": 119691896
+      },
+      "style": {
+        "file": "zm_037.style.bin",
+        "sha256": "535ec47cb6ed66c203f61ace51eddbc7a13ecaca2458c1d8d5a928fb3db4b315",
+        "size": 522240
+      }
+    },
+    {
+      "name": "zm_082",
+      "engine": "kokoro",
+      "language": "zh",
+      "vocab": "kokoro-v1.1-zh",
+      "ort_version": "1.24.2",
+      "release_tag": "ort-1.24.2",
+      "model": {
+        "file": "kokoro-v1.1-zh-int8.ort",
+        "sha256": "cee392c420133f9ccb13f1ba34724dc9ab736a5102c3f87e8a9d8a4d3dbe3211",
+        "size": 119691896
+      },
+      "style": {
+        "file": "zm_082.style.bin",
+        "sha256": "7351d7652d97ec5fcb7632b317d7c4e062fff3cf4ed0246167d3d15e97046c01",
+        "size": 522240
+      }
+    },
+    {
+      "name": "zm_029",
+      "engine": "kokoro",
+      "language": "zh",
+      "vocab": "kokoro-v1.1-zh",
+      "ort_version": "1.24.2",
+      "release_tag": "ort-1.24.2",
+      "model": {
+        "file": "kokoro-v1.1-zh-int8.ort",
+        "sha256": "cee392c420133f9ccb13f1ba34724dc9ab736a5102c3f87e8a9d8a4d3dbe3211",
+        "size": 119691896
+      },
+      "style": {
+        "file": "zm_029.style.bin",
+        "sha256": "ff78cb9f64d43fe6179c9479257775bea94dc31eade9362b0c630749025d8ecd",
         "size": 522240
       }
     },

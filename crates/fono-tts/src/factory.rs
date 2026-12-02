@@ -749,10 +749,11 @@ mod tests {
 
     #[cfg(feature = "tts-local")]
     #[test]
-    fn auto_routes_english_to_kokoro_and_chinese_to_piper() {
+    fn auto_routes_english_and_chinese_to_kokoro() {
         use crate::voices::for_language_auto;
-        assert_eq!(for_language_auto("zh").unwrap().unwrap().engine, "piper");
+        assert_eq!(for_language_auto("zh").unwrap().unwrap().engine, "kokoro");
         assert_eq!(for_language_auto("en").unwrap().unwrap().engine, "kokoro");
+        assert_eq!(for_language_auto("ro").unwrap().unwrap().engine, "piper");
     }
 
     #[cfg(feature = "tts-local")]
