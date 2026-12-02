@@ -135,7 +135,8 @@ fn build_local(
 ///
 /// Supertonic is the default and speaks 31 languages; when a configured
 /// language is outside that set (Chinese, Japanese, Welsh, …) an unset engine
-/// falls back to the catalog router (`auto`: Kokoro for English, Piper for the
+/// falls back to the catalog router (`auto`: Kokoro for English and Chinese,
+/// Piper for the
 /// rest) instead of erroring. Pins to `piper`/`kokoro`/`auto` are explicit and
 /// pass through unchanged. `supertonic` serialises to "no field", so an
 /// explicit pin of it is indistinguishable from the default.
@@ -217,7 +218,7 @@ fn resolve_local_voice(
     let voice = match crate::voices::for_language_filtered(lang, engine_filter)? {
         Some(v) => Some(v),
         // Engine pinned but the language has no voice in it (Kokoro is
-        // English-only): fall back to that engine's first catalog voice.
+        // can speak no configured language): fall back to that engine's first catalog voice.
         None => match engine_filter {
             Some(e) => crate::voices::for_engine(e)?.into_iter().next(),
             None => None,

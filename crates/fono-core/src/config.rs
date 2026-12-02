@@ -2507,7 +2507,7 @@ mod tests {
         let r = base.resolve_speech_route("supertonic").unwrap();
         assert_eq!(r.local.engine, TtsLocalEngine::Supertonic);
         // `auto` keeps the catalog router but lets each utterance's language
-        // pick the engine: Kokoro for English, Piper for everything else.
+        // pick the engine: Kokoro for English and Chinese, Piper for everything else.
         let r = base.resolve_speech_route("auto").unwrap();
         assert_eq!(r.backend, TtsBackend::Local);
         assert_eq!(r.local.engine, TtsLocalEngine::Auto);

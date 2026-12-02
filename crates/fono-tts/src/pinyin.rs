@@ -8,8 +8,8 @@
 //! the language data, like the espeak dictionaries (ADR 0033).
 //!
 //! The table format is little-endian and documented in
-//! `scripts/gen-pinyin-table.py`; the same table drives a future Kokoro
-//! Chinese encoder, so it stores tones rather than model ids.
+//! `scripts/gen-pinyin-table.py`; the same table drives the Kokoro Chinese
+//! encoder (`zhuyin`), so it stores tones rather than model ids.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -54,6 +54,14 @@ const INITIALS: [&str; 23] = [
 const GROUP_END: [&str; 5] = ["1", "2", "3", "4", "5"];
 const GROUP_END_PUNCT: [char; 16] =
     ['，', '。', '！', '？', '、', '：', '；', '—', '…', ',', '.', '!', '?', ':', ';', ' '];
+
+/// Punctuation the front end turns into a literal token. Superset of the
+/// group-ending set: quotes and brackets pause the reading but are not group
+/// ends for Piper's padding rule.
+fn is_literal_punct(c: char) -> bool {
+    GROUP_END_PUNCT.contains(&c)
+        || matches!(c, '「' | '」' | '『' | '』' | '《' | '》' | '【' | '】' | '（' | '）' | '．')
+}
 
 impl PinyinTable {
     /// Parse the on-the-wire table produced by `scripts/gen-pinyin-table.py`.
@@ -478,7 +486,7 @@ impl PinyinTable {
                 }
             } else if c.is_ascii_alphabetic() {
                 out.push(Reading::Literal(c.to_ascii_lowercase().to_string()));
-            } else if c.is_whitespace() || GROUP_END_PUNCT.contains(&c) {
+            } else if c.is_whitespace() || is_literal_punct(c) {
                 out.push(Reading::Literal(c.to_string()));
             }
             i += 1;
@@ -650,6 +658,17 @@ mod tests {
         let t = table();
         assert_eq!(t.readings("银行"), vec![syl("yin2", '银'), syl("hang2", '行')]);
         assert_eq!(t.readings("长城"), vec![syl("chang2", '长'), syl("cheng2", '城')]);
+    }
+
+    #[test]
+    fn quotes_and_brackets_are_readings() {
+        for c in ['「', '」', '『', '』', '《', '》', '【', '】', '（', '）'] {
+            assert_eq!(
+                table().readings(&c.to_string()),
+                vec![Reading::Literal(c.to_string())],
+                "{c} must reach the zhuyin encoder"
+            );
+        }
     }
 
     #[test]

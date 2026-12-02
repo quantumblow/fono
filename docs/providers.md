@@ -665,6 +665,10 @@ alternative: pin `[tts.local].engine = "piper"` (and optionally its voice) to
 use it. `chaowen` is the only Piper Chinese voice whose training data is
 licensed for distribution.
 
+On macOS the pinned runtime libraries predate the operators the Chinese Kokoro
+model needs, so Chinese Kokoro voices fail with a clear error until those
+libraries are rebuilt; English and Piper voices keep working in the meantime.
+
 The default binaries bundle three on-device TTS engines,
 selected via `[tts.local].engine` (`auto` | `piper` | `kokoro` | `supertonic`):
 **Kokoro** (highest-quality English and Chinese; six voices per family on one

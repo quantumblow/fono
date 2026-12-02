@@ -517,7 +517,7 @@ fn resolve_local_tts_voices(
             ),
         }
     }
-    // Engine pinned but no per-language match (e.g. Kokoro is English-only and
+    // Engine pinned but no per-language match (e.g. Kokoro speaks no configured language and
     // no configured language is English): fall back to that engine's first
     // catalog voice so the test still has something to download and play.
     if chosen.is_empty() {

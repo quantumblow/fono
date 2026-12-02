@@ -38,7 +38,7 @@ pub struct LocalRouter {
     /// Loaded engines keyed by catalog voice `name`. Populated lazily; the
     /// `default_voice` engine is loaded eagerly at construction. Engines are
     /// trait objects so Piper and Kokoro voices coexist in one map (ADR 0033:
-    /// Kokoro for English, Piper for the rest).
+    /// Kokoro for English and Chinese, Piper for the rest).
     cache: Mutex<HashMap<String, Arc<dyn TextToSpeech>>>,
     /// Voice used when the utterance language has no dedicated catalog voice,
     /// when no `lang` hint is supplied, or when a voice pin is in effect: the
@@ -52,9 +52,9 @@ pub struct LocalRouter {
     /// routing and explicit per-call voice overrides are constrained to this
     /// engine's catalog entries, so a Kokoro-pinned user never gets routed to
     /// a Piper voice (and vice versa). The literal `"auto"` is a policy rather
-    /// than an engine: English prefers Kokoro, every other language uses
-    /// Piper. Supertonic (the default) does not use the router at all — it is
-    /// built directly by the factory.
+    /// than an engine: English and Chinese prefer Kokoro, every other language
+    /// uses Piper. Supertonic (the default) does not use the router at all —
+    /// it is built directly by the factory.
     engine_filter: Option<String>,
     /// The user's configured `general.languages` as base codes (deduped,
     /// e.g. `["en", "ro"]`). When a caller supplies no `lang` hint, text is
@@ -66,10 +66,12 @@ pub struct LocalRouter {
 }
 
 impl LocalRouter {
-    /// Build a router. Eagerly loads `default_voice` (so a missing primary
-    /// voice surfaces the same actionable error the single-voice path gave,
-    /// and the playback layer gets a real sample-rate hint); other languages
-    /// load on first use.
+    /// Build a router. The default voice is loaded eagerly so a missing primary
+    /// voice surfaces the same actionable error the single-voice path gave and
+    /// the playback layer gets a real sample-rate hint. A load failure does
+    /// **not** fail the router: other languages load on first use, so an
+    /// unavailable Chinese voice cannot silence an English reply (the
+    /// macOS-old-runtime case, or a cache that has not fetched the model yet).
     pub fn new(
         voices_dir: impl Into<PathBuf>,
         default_voice: Voice,
@@ -78,10 +80,21 @@ impl LocalRouter {
         engine_filter: Option<String>,
     ) -> Result<Self> {
         let voices_dir = voices_dir.into();
-        let engine = load_engine(&voices_dir, &default_voice)?;
-        let native_rate = engine.native_sample_rate();
         let mut cache: HashMap<String, Arc<dyn TextToSpeech>> = HashMap::new();
-        cache.insert(default_voice.name.clone(), engine);
+        let native_rate = match load_engine(&voices_dir, &default_voice) {
+            Ok(engine) => {
+                let rate = engine.native_sample_rate();
+                cache.insert(default_voice.name.clone(), engine);
+                rate
+            }
+            Err(e) => {
+                tracing::warn!(
+                    voice = %default_voice.name,
+                    "default local voice is unavailable; other languages will still load: {e:#}"
+                );
+                24_000
+            }
+        };
         let langs = dedup_base_langs(languages);
         Ok(Self {
             voices_dir,
@@ -331,10 +344,11 @@ pub fn resolve_explicit_voice(voice: Option<&str>) -> Option<Voice> {
 }
 
 /// Load the engine for a voice from its cached assets under `voices_dir`,
-/// dispatching on `voice.engine`: Kokoro voices (English) use a shared `.ort`
-/// model plus a per-voice style pack; Piper voices use a `.ort` model plus a
-/// `.onnx.json` config sidecar. A missing asset yields an actionable error
-/// (the daemon downloads voices at startup; see `ensure_local_tts`).
+/// dispatching on `voice.engine`: Kokoro voices (English and Chinese) use a
+/// per-family shared `.ort` model plus a per-voice style pack; Piper voices use
+/// a `.ort` model plus a `.onnx.json` config sidecar. A missing asset yields an
+/// actionable error (the daemon downloads voices at startup; see
+/// `ensure_local_tts`).
 ///
 /// Public so out-of-crate tooling (e.g. `fono-bench`'s TTS backend benchmark)
 /// can construct a single Piper/Kokoro voice **directly**, bypassing
@@ -535,6 +549,33 @@ mod tests {
         let def = voice("en_US-amy-medium", "en");
         // "xx" is not in the catalog; keep the default rather than erroring.
         assert_eq!(resolve_voice_for_lang(&def, false, Some("xx")).name, "en_US-amy-medium");
+    }
+
+    /// A missing primary voice must not take the router down: other languages
+    /// still load on demand (the macOS-old-runtime case, and a cache that has
+    /// not fetched the Chinese model yet).
+    #[test]
+    fn router_survives_a_missing_default_voice() {
+        let dir = tempfile::tempdir().unwrap();
+        let voice: Voice = serde_json::from_value(serde_json::json!({
+            "name": "zf_074",
+            "engine": "kokoro",
+            "language": "zh",
+            "ort_version": "1.24.2",
+            "release_tag": "ort-1.24.2",
+            "vocab": "kokoro-v1.1-zh",
+            "model": { "file": "zh.ort", "sha256": "0".repeat(64), "size": 1 },
+            "style": { "file": "zf_074.style.bin", "sha256": "0".repeat(64), "size": 1 }
+        }))
+        .unwrap();
+        let router = LocalRouter::new(
+            dir.path(),
+            voice,
+            false,
+            &["zh".to_string(), "en".to_string()],
+            Some("auto".to_string()),
+        );
+        assert!(router.is_ok(), "missing Chinese assets must not fail the whole router");
     }
 
     #[test]

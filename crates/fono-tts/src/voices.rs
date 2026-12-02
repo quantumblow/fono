@@ -10,9 +10,10 @@
 //! under [`fono_core::paths::Paths::voices_dir`]. Subsequent runs verify the
 //! cached file's hash and skip the network entirely.
 //!
-//! Engine policy (ADR 0033): Kokoro handles English; Piper handles every other
-//! language. The router (plan task 2.4) consumes [`for_language`] /
-//! [`by_name`]; this module owns only catalog lookup + fetch/verify/cache.
+//! Engine policy (ADR 0033): Kokoro handles English and Chinese; Piper
+//! handles every other language. The router (plan task 2.4) consumes
+//! [`for_language`] / [`by_name`]; this module owns only catalog lookup +
+//! fetch/verify/cache.
 
 use std::path::{Path, PathBuf};
 
@@ -192,8 +193,8 @@ pub fn by_name(name: &str) -> Result<Option<Voice>> {
 }
 
 /// First catalog voice that speaks `language` (exact code match). The router
-/// applies the Kokoro-for-English / Piper-for-the-rest policy on top; this is
-/// the raw lookup.
+/// applies the Kokoro-for-English-and-Chinese / Piper-for-the-rest policy on
+/// top; this is the raw lookup.
 pub fn for_language(language: &str) -> Result<Option<Voice>> {
     Ok(catalog()?.into_iter().find(|v| v.language == language))
 }

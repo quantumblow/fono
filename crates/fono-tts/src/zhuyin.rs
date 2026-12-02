@@ -142,6 +142,7 @@ fn normalise_final(initial: &str, final_part: &str) -> Option<&'static str> {
             "ue" => "ve",
             "uan" => "van",
             "un" => "vn",
+            "iu" => "iou",
             other => other,
         }),
         _ if final_part == "i" && matches!(initial, "z" | "c" | "s") => final_token("ii"),
@@ -157,6 +158,15 @@ fn normalise_final(initial: &str, final_part: &str) -> Option<&'static str> {
 
 /// Encode one TONE3 syllable as `[initial?, final, tone]` Bopomofo tokens.
 pub fn syllable_tokens(syllable: &str) -> Option<Vec<String>> {
+    let tone = tone_of(syllable)?;
+    // `嗯`/`呣` are stored as bare nasal "syllables" (`n2`, `m2`): pypinyin
+    // reads the letter as the whole syllable, so `split_syllable` finds no
+    // final. The model wants the nasal initial plus the tone digit.
+    match syllable.trim_end_matches(|c: char| c.is_ascii_digit()) {
+        "n" => return Some(vec!["ㄋ".into(), tone.to_string()]),
+        "m" => return Some(vec!["ㄇ".into(), tone.to_string()]),
+        _ => {}
+    }
     let (initial, final_part, tone) = crate::pinyin::split_syllable(syllable)?;
     let mut tokens = Vec::with_capacity(3);
     match initial.as_str() {
@@ -212,10 +222,11 @@ pub fn apply_tone_sandhi(readings: &mut [Reading]) {
             continue;
         }
         let Some(next) = tone_at(readings, i + 1) else { continue };
-        let new_tone = if next == 4 || next == 5 {
-            2
-        } else if source_at(readings, i.wrapping_sub(1)) == Some('第') {
+        let new_tone = if source_at(readings, i.checked_sub(1).unwrap_or(usize::MAX)) == Some('第')
+        {
             1
+        } else if next == 4 || next == 5 {
+            2
         } else {
             4
         };
@@ -260,8 +271,8 @@ fn literal_token(token: &str) -> Option<String> {
         '？' => '?',
         '：' => ':',
         '；' => ';',
-        '「' | '『' | '《' => '“',
-        '」' | '』' | '》' => '”',
+        '「' | '『' | '《' | '【' => '“',
+        '」' | '』' | '》' | '】' => '”',
         '（' => '(',
         '）' => ')',
         other => other,
@@ -273,12 +284,20 @@ fn literal_token(token: &str) -> Option<String> {
 /// must run first.
 #[must_use]
 pub fn encode(readings: &[Reading]) -> Vec<String> {
+    static WARN_SYLLABLE: std::sync::Once = std::sync::Once::new();
     let mut out = Vec::new();
     for reading in readings {
         match reading {
             Reading::Syllable { syllable, .. } => {
                 if let Some(tokens) = syllable_tokens(syllable) {
                     out.extend(tokens);
+                } else {
+                    WARN_SYLLABLE.call_once(|| {
+                        tracing::warn!(
+                            "a pinyin syllable has no Bopomofo encoding; dropping such \
+                             syllables (logged once)"
+                        );
+                    });
                 }
             }
             Reading::Literal(token) => {
@@ -382,6 +401,42 @@ mod tests {
 
         let mut rs = vec![syl("wo3", '我'), syl("hen3", '很'), syl("hao3", '好')];
         assert_eq!(sandhi(&mut rs), vec!["wo2", "hen2", "hao3"]);
+    }
+
+    #[test]
+    fn jiu_qiu_xiu_keep_their_iou_final() {
+        // `split_syllable` folds iou → iu; the j/q/x arm must undo it like the
+        // y/w arms do, or 九/就/秋/修 are dropped from every reply.
+        assert_eq!(tokens("jiu1"), vec!["ㄐ", "又", "1"]);
+        assert_eq!(tokens("qiu2"), vec!["ㄑ", "又", "2"]);
+        assert_eq!(tokens("xiu4"), vec!["ㄒ", "又", "4"]);
+    }
+
+    #[test]
+    fn ordinal_yi_keeps_first_tone_before_a_fourth_tone() {
+        let mut rs = vec![syl("di4", '第'), syl("yi1", '一'), syl("duan4", '段')];
+        assert_eq!(sandhi(&mut rs), vec!["di4", "yi1", "duan4"]);
+        let mut rs = vec![syl("di4", '第'), syl("yi1", '一'), syl("ci4", '次')];
+        assert_eq!(sandhi(&mut rs), vec!["di4", "yi1", "ci4"]);
+    }
+
+    #[test]
+    fn bare_nasal_interjections_keep_their_tone() {
+        assert_eq!(tokens("n2"), vec!["ㄋ", "2"]);
+        assert_eq!(tokens("m2"), vec!["ㄇ", "2"]);
+    }
+
+    #[test]
+    fn quotes_and_brackets_are_emitted() {
+        let got = encode(&[
+            Reading::Literal("「".into()),
+            Reading::Literal("」".into()),
+            Reading::Literal("《".into()),
+            Reading::Literal("》".into()),
+            Reading::Literal("（".into()),
+            Reading::Literal("）".into()),
+        ]);
+        assert_eq!(got, vec!["“", "”", "“", "”", "(", ")"]);
     }
 
     #[test]
