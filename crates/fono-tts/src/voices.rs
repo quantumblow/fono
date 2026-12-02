@@ -24,14 +24,7 @@ use serde::Deserialize;
 /// The per-voice `release_tag` and asset `file` are appended to form the full
 /// asset URL (see [`asset_url`]). Override via the `base_url` argument to
 /// [`ensure_voice`] for forks, self-hosting, or a CDN (e.g. Cloudflare R2).
-pub const DEFAULT_BASE_URL: &str = "https://github.com/bogdanr/fono-voice/releases/download";
-
-/// Default mirror base URL for the pinyin table. It lives on the
-/// `quantumblow/fono-voice` fork, which publishes the `pinyin-1` release,
-/// while voices and dictionaries still come from the upstream mirror. An
-/// explicit `[tts.local].base_url` overrides both.
-pub const PINYIN_DEFAULT_BASE_URL: &str =
-    "https://github.com/quantumblow/fono-voice/releases/download";
+pub const DEFAULT_BASE_URL: &str = "https://github.com/quantumblow/fono-voice/releases/download";
 
 /// The embedded catalog, parsed once on demand via [`catalog`].
 const CATALOG_JSON: &str = include_str!("../voices/catalog.json");
@@ -749,10 +742,10 @@ mod tests {
     }
 
     #[test]
-    fn pinyin_table_defaults_to_the_fork_mirror() {
+    fn every_tts_asset_defaults_to_the_fork_mirror() {
         assert!(
-            PINYIN_DEFAULT_BASE_URL.ends_with("quantumblow/fono-voice/releases/download"),
-            "the pinyin table is hosted on the fork: {PINYIN_DEFAULT_BASE_URL}"
+            DEFAULT_BASE_URL.ends_with("quantumblow/fono-voice/releases/download"),
+            "all voice assets are hosted on the fork: {DEFAULT_BASE_URL}"
         );
     }
 
