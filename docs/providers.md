@@ -669,6 +669,9 @@ On macOS the pinned runtime libraries predate the operators the Chinese Kokoro
 model needs, so Chinese Kokoro voices fail with a clear error until those
 libraries are rebuilt; English and Piper voices keep working in the meantime.
 
+Downloads default to the `quantumblow/fono-voice` mirror; if a copy has not
+reached the fork yet, Fono retries the upstream `bogdanr/fono-voice` release.
+
 The default binaries bundle three on-device TTS engines,
 selected via `[tts.local].engine` (`auto` | `piper` | `kokoro` | `supertonic`):
 **Kokoro** (highest-quality English and Chinese; six voices per family on one

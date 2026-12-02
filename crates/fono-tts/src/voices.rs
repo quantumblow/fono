@@ -27,6 +27,11 @@ use serde::Deserialize;
 /// [`ensure_voice`] for forks, self-hosting, or a CDN (e.g. Cloudflare R2).
 pub const DEFAULT_BASE_URL: &str = "https://github.com/quantumblow/fono-voice/releases/download";
 
+/// Upstream mirror used only when [`DEFAULT_BASE_URL`] does not have an asset
+/// yet. The fork is the canonical host; this keeps a partially copied mirror
+/// from breaking a voice download while the copy is in progress.
+pub const FALLBACK_BASE_URL: &str = "https://github.com/bogdanr/fono-voice/releases/download";
+
 /// The embedded catalog, parsed once on demand via [`catalog`].
 const CATALOG_JSON: &str = include_str!("../voices/catalog.json");
 
@@ -442,9 +447,18 @@ async fn fetch_asset(
         tracing::warn!("cached {} failed checksum; re-downloading", dest.display());
     }
     let url = asset_url(base_url, release_tag, &asset.file);
-    fono_download::download(&url, &dest, &asset.sha256)
-        .await
-        .with_context(|| format!("download voice asset {url}"))?;
+    if let Err(first) = fono_download::download(&url, &dest, &asset.sha256).await {
+        if base_url.trim_end_matches('/') == FALLBACK_BASE_URL.trim_end_matches('/') {
+            return Err(first).with_context(|| format!("download voice asset {url}"));
+        }
+        let fallback = asset_url(FALLBACK_BASE_URL, release_tag, &asset.file);
+        tracing::warn!(
+            "download from {url} failed ({first:#}); retrying the upstream mirror {fallback}"
+        );
+        Box::pin(fono_download::download(&fallback, &dest, &asset.sha256))
+            .await
+            .with_context(|| format!("download voice asset {url} (fallback {fallback})"))?;
+    }
     Ok(dest)
 }
 
@@ -748,6 +762,11 @@ mod tests {
             DEFAULT_BASE_URL.ends_with("quantumblow/fono-voice/releases/download"),
             "all voice assets are hosted on the fork: {DEFAULT_BASE_URL}"
         );
+        assert!(
+            FALLBACK_BASE_URL.ends_with("bogdanr/fono-voice/releases/download"),
+            "the upstream mirror is the fallback: {FALLBACK_BASE_URL}"
+        );
+        assert_ne!(DEFAULT_BASE_URL, FALLBACK_BASE_URL);
     }
 
     #[test]
