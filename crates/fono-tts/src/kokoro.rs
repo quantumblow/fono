@@ -1,27 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-only
-//! Kokoro English TTS support for the local ONNX voice engine (feature
-//! `tts-local`).
+//! Kokoro TTS support for the local ONNX voice engine (feature `tts-local`).
 //!
-//! Kokoro is the English engine in Fono's split-engine policy (ADR 0033):
-//! Kokoro handles English, Piper handles every other language. It runs on the
-//! same shared `ort` runtime as Piper (ADR 0032), but the model contract is
-//! different, so it gets its own engine rather than reusing [`crate::piper`]:
+//! Kokoro is the English and Chinese engine in Fono's split-engine policy
+//! (ADR 0033): Kokoro handles English (`v1.0`, IPA) and Chinese (`v1.1-zh`,
+//! Bopomofo); Piper handles every other language. It runs on the same shared
+//! `ort` runtime as Piper (ADR 0032), but the model contract is different, so
+//! it gets its own engine rather than reusing [`crate::piper`]:
 //!
-//! 1. **text → IPA** via the embedded pure-Rust `espeak_ng` G2P core
-//!    (shared with Piper — see [`crate::espeak`]), using the voice's accent
-//!    (`en-us` for `af_*`, `en-gb` for `bf_*`).
-//! 2. **IPA → token ids** via a single *fixed* vocabulary baked into the
-//!    binary ([`VOCAB`], from `hexgrad/Kokoro-82M`), not a per-voice map like
-//!    Piper. The sequence is bracketed by a boundary token (id 0); unmapped
-//!    IPA codepoints are skipped.
-//! 3. **inference** through the shared Kokoro `.ort` model
+//! 1. **text → phonemes** per voice family: IPA via the embedded pure-Rust
+//!    `espeak_ng` G2P core for `v1.0` ([`KokoroFrontend::Espeak`]), or pinyin →
+//!    Bopomofo via the downloaded table and [`crate::zhuyin`] for `v1.1-zh`
+//!    ([`KokoroFrontend::PinyinZhuyin`]).
+//! 2. **phonemes → token ids** via the model family's *fixed* vocabulary
+//!    ([`KokoroVocab`]), not a per-voice map like Piper.
+//! 3. **inference** through the family's shared Kokoro `.ort` model
 //!    (`input_ids`/`style`/`speed` → waveform) at 24 kHz mono. The per-voice
 //!    "style" is a `[510, 256]` `f32` pack; the row indexed by the token count
 //!    selects the 256-d style vector for this utterance.
 //!
-//! Every Kokoro voice shares one model file; the voice identity is the small
-//! style pack ([`KokoroVoice`]). [`KokoroLocal`] is the [`TextToSpeech`] the
-//! router dispatches to for English.
+//! Every voice of one model family shares that family's model file; the voice
+//! identity is the small style pack ([`KokoroVoice`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -46,7 +44,7 @@ const STYLE_ROWS: usize = 510;
 /// Boundary token bracketing a Kokoro token sequence (the pad/`$` id).
 const BOUNDARY: i64 = 0;
 
-/// Kokoro's fixed phoneme → token-id vocabulary, transcribed verbatim from
+/// Kokoro's fixed IPA phoneme → token-id vocabulary, transcribed verbatim from
 /// `hexgrad/Kokoro-82M`'s `config.json`. Unlike Piper (a per-voice map in the
 /// `.onnx.json`), Kokoro uses this one table for every voice. IPA codepoints
 /// absent from it are dropped, mirroring the upstream tokenizer.
@@ -79,28 +77,64 @@ const VOCAB: &[(char, i64)] = &[
     ('\u{2192}', 171), ('\u{2197}', 172), ('\u{2198}', 173), ('\u{1d7b}', 177),
 ];
 
+/// Which Kokoro model family a voice belongs to: each family has its own
+/// token vocabulary and its own shared `.ort` model file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KokoroVocab {
+    /// `hexgrad/Kokoro-82M` (v1.0): IPA phonemes, espeak-ng front end.
+    V1,
+    /// `hexgrad/Kokoro-82M-v1.1-zh`: Bopomofo tokens, pinyin front end.
+    V1_1Zh,
+}
+
+impl KokoroVocab {
+    /// Parse the catalog's `vocab` selector.
+    pub fn from_catalog(value: &str) -> Result<Self> {
+        match value {
+            "kokoro-v1" => Ok(Self::V1),
+            "kokoro-v1.1-zh" => Ok(Self::V1_1Zh),
+            other => bail!("unknown kokoro vocab {other:?} (expected kokoro-v1 or kokoro-v1.1-zh)"),
+        }
+    }
+
+    /// The phoneme → token-id table for this family.
+    #[must_use]
+    pub fn pairs(self) -> &'static [(char, i64)] {
+        match self {
+            Self::V1 => VOCAB,
+            Self::V1_1Zh => crate::zhuyin::BOPOMOFO_VOCAB,
+        }
+    }
+}
+
+/// How a Kokoro voice turns text into phonemes.
+#[derive(Debug, Clone)]
+pub enum KokoroFrontend {
+    /// espeak-ng IPA for the v1.0 English model. The per-language `<lang>_dict`
+    /// is downloaded separately; the shared G2P core is materialised under
+    /// `data_dir`.
+    Espeak { voice: String, data_dir: PathBuf },
+    /// Pinyin → Bopomofo for the v1.1-zh Chinese model, using the downloaded
+    /// pinyin table.
+    PinyinZhuyin { table: Arc<crate::pinyin::PinyinTable> },
+}
+
 /// A loaded Kokoro voice: the fixed vocab, this voice's style pack, and the
-/// espeak-ng data directory for phonemization. Construct once per voice and
-/// reuse; [`Self::phonemize`] and [`Self::text_to_tokens`] are cheap.
+/// front end that phonemizes its text. Construct once per voice and reuse;
+/// [`Self::phonemize`] and [`Self::text_to_tokens`] are cheap.
 #[derive(Debug, Clone)]
 pub struct KokoroVoice {
     vocab: HashMap<char, i64>,
     /// Flattened `[STYLE_ROWS, STYLE_DIM]` style pack in row-major order.
     style: Vec<f32>,
-    /// espeak-ng accent code, e.g. `"en-us"` / `"en-gb"`.
-    espeak_voice: String,
-    data_dir: PathBuf,
+    frontend: KokoroFrontend,
 }
 
 impl KokoroVoice {
-    /// Build a voice from its style pack and accent, materialising the embedded
-    /// espeak-ng G2P core under `data_dir` (the matching `<lang>_dict` is
-    /// downloaded separately; see [`crate::voices`]).
-    pub fn new(
-        style: Vec<f32>,
-        espeak_voice: impl Into<String>,
-        data_dir: impl Into<PathBuf>,
-    ) -> Result<Self> {
+    /// Build a voice from its style pack, vocabulary and front end.
+    /// Materialises the embedded espeak-ng G2P core for the espeak front end;
+    /// the pinyin front end needs no espeak data.
+    pub fn new(vocab: KokoroVocab, style: Vec<f32>, frontend: KokoroFrontend) -> Result<Self> {
         if style.len() != STYLE_ROWS * STYLE_DIM {
             bail!(
                 "kokoro style pack has {} floats, expected {} ({STYLE_ROWS}x{STYLE_DIM})",
@@ -108,23 +142,23 @@ impl KokoroVoice {
                 STYLE_ROWS * STYLE_DIM
             );
         }
-        let data_dir = data_dir.into();
-        crate::espeak::install_core(&data_dir)?;
-        Ok(Self {
-            vocab: VOCAB.iter().copied().collect(),
-            style,
-            espeak_voice: espeak_voice.into(),
-            data_dir,
-        })
+        if let KokoroFrontend::Espeak { data_dir, .. } = &frontend {
+            crate::espeak::install_core(data_dir)?;
+        }
+        Ok(Self { vocab: vocab.pairs().iter().copied().collect(), style, frontend })
     }
 
     /// Phonemize `text` to an IPA string using this voice's espeak-ng data.
+    /// Only the espeak front end has an IPA stage.
     pub fn phonemize(&self, text: &str) -> Result<String> {
+        let KokoroFrontend::Espeak { voice, data_dir } = &self.frontend else {
+            bail!("this Kokoro voice uses the pinyin front end, not espeak");
+        };
         // Fold the accent onto the canonical base language whose phoneme table
         // ships in the embedded core (en-us/en-gb → en); this also matches the
         // downloaded `<canonical>_dict` filename.
-        let voice = crate::espeak::canonical_lang(&self.espeak_voice);
-        let translator = espeak_ng::Translator::new(voice, Some(self.data_dir.as_path()))
+        let voice = crate::espeak::canonical_lang(voice);
+        let translator = espeak_ng::Translator::new(voice, Some(data_dir.as_path()))
             .map_err(|e| anyhow::anyhow!("espeak-ng translator init for '{voice}': {e}"))?;
         let text = crate::espeak::normalize_diacritics(text);
         translator
@@ -158,9 +192,41 @@ impl KokoroVoice {
         ids
     }
 
-    /// Full front half: `text` → IPA → Kokoro token ids.
+    /// Full front half: `text` → tokens for this voice's model family.
     pub fn text_to_tokens(&self, text: &str) -> Result<Vec<i64>> {
-        Ok(self.ipa_to_tokens(&self.phonemize(text)?))
+        match &self.frontend {
+            KokoroFrontend::Espeak { .. } => Ok(self.ipa_to_tokens(&self.phonemize(text)?)),
+            KokoroFrontend::PinyinZhuyin { table } => {
+                let mut readings = table.readings(text);
+                crate::zhuyin::apply_tone_sandhi(&mut readings);
+                Ok(self.tokens_to_ids(&crate::zhuyin::encode(&readings)))
+            }
+        }
+    }
+
+    /// Encode Bopomofo/punctuation token strings into Kokoro token ids: a
+    /// leading boundary token, each mapped character (unmapped dropped), then
+    /// a trailing boundary token, capped so the sequence indexes a valid style
+    /// row. Returns an empty vector when nothing maps.
+    #[must_use]
+    pub fn tokens_to_ids(&self, tokens: &[String]) -> Vec<i64> {
+        let mut ids: Vec<i64> = Vec::with_capacity(tokens.len() + 2);
+        ids.push(BOUNDARY);
+        'tokens: for token in tokens {
+            for ch in token.chars() {
+                if ids.len() >= STYLE_ROWS - 1 {
+                    break 'tokens;
+                }
+                if let Some(&id) = self.vocab.get(&ch) {
+                    ids.push(id);
+                }
+            }
+        }
+        if ids.len() == 1 {
+            return Vec::new();
+        }
+        ids.push(BOUNDARY);
+        ids
     }
 
     /// The 256-d style vector for a sequence of `n_tokens` tokens: row
@@ -212,20 +278,22 @@ pub struct KokoroLocal {
 }
 
 impl KokoroLocal {
-    /// Load a Kokoro voice: read its style pack, materialise the embedded
-    /// espeak-ng data under `espeak_data_dir`, and open the shared `.ort`
-    /// model at `model_path`.
+    /// Load a Kokoro voice: read its style pack, build the front end (espeak or
+    /// pinyin) and open the shared `.ort` model at `model_path`.
     pub fn load(
         model_path: impl AsRef<Path>,
         style_path: impl AsRef<Path>,
-        espeak_voice: impl Into<String>,
-        espeak_data_dir: impl Into<PathBuf>,
+        frontend: KokoroFrontend,
     ) -> Result<Self> {
         // Ensure the process-wide ONNX Runtime environment exists before the
         // first session is built (idempotent; see `local::ensure_runtime`).
         crate::local::ensure_runtime();
         let style = read_style(style_path.as_ref())?;
-        let voice = KokoroVoice::new(style, espeak_voice, espeak_data_dir)?;
+        let vocab = match &frontend {
+            KokoroFrontend::Espeak { .. } => KokoroVocab::V1,
+            KokoroFrontend::PinyinZhuyin { .. } => KokoroVocab::V1_1Zh,
+        };
+        let voice = KokoroVoice::new(vocab, style, frontend)?;
         let model_path = model_path.as_ref();
         let session = Session::builder()
             .map_err(|e| anyhow::anyhow!("create ort session builder: {e}"))?
@@ -331,22 +399,115 @@ impl TextToSpeech for KokoroLocal {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pinyin::PinyinTable;
+    use crate::zhuyin;
+
+    fn espeak_voice(dir: &Path) -> KokoroVoice {
+        KokoroVoice::new(
+            KokoroVocab::V1,
+            vec![0.0; STYLE_ROWS * STYLE_DIM],
+            KokoroFrontend::Espeak { voice: "en-us".into(), data_dir: dir.to_path_buf() },
+        )
+        .expect("build voice")
+    }
 
     fn test_voice() -> KokoroVoice {
         let dir = std::env::temp_dir().join("fono-kokoro-unit");
         std::fs::create_dir_all(&dir).unwrap();
-        KokoroVoice::new(vec![0.0; STYLE_ROWS * STYLE_DIM], "en-us", &dir).expect("build voice")
+        espeak_voice(&dir)
+    }
+
+    fn zh_table() -> Arc<PinyinTable> {
+        fn fixture_bytes(syllables: &[&str], singles: &[(char, u16)]) -> Vec<u8> {
+            let mut b = b"FZPY\x01\x00".to_vec();
+            b.extend_from_slice(&(syllables.len() as u16).to_le_bytes());
+            for s in syllables {
+                b.push(s.len() as u8);
+                b.extend_from_slice(s.as_bytes());
+            }
+            b.extend_from_slice(&(singles.len() as u32).to_le_bytes());
+            for (c, i) in singles {
+                b.extend_from_slice(&(*c as u32).to_le_bytes());
+                b.extend_from_slice(&i.to_le_bytes());
+            }
+            b.extend_from_slice(&1u32.to_le_bytes()); // one phrase
+            let phrase = ['你', '好'];
+            b.push(phrase.len() as u8);
+            for c in phrase {
+                b.extend_from_slice(&(c as u32).to_le_bytes());
+            }
+            b.extend_from_slice(&0u16.to_le_bytes());
+            b.extend_from_slice(&1u16.to_le_bytes());
+            b
+        }
+        let bytes = fixture_bytes(&["ni3", "hao3"], &[('你', 0), ('好', 1)]);
+        Arc::new(PinyinTable::from_bytes(&bytes).expect("fixture table"))
+    }
+
+    fn zh_voice() -> KokoroVoice {
+        KokoroVoice::new(
+            KokoroVocab::V1_1Zh,
+            vec![0.0; STYLE_ROWS * STYLE_DIM],
+            KokoroFrontend::PinyinZhuyin { table: zh_table() },
+        )
+        .expect("build pinyin voice")
+    }
+
+    #[test]
+    fn bopomofo_vocab_shape() {
+        let pairs = KokoroVocab::V1_1Zh.pairs();
+        assert_eq!(pairs.len(), 171, "upstream v1.1-zh config vocab (id 0 is the boundary)");
+        assert_eq!(pairs, zhuyin::BOPOMOFO_VOCAB, "one shared table");
+        let v = zh_voice();
+        for ch in ['ㄓ', 'ㄭ', '十', '月', '中', '1', '2', '3', '4', '5'] {
+            assert!(v.vocab.contains_key(&ch), "vocab missing {ch:?}");
+        }
+    }
+
+    #[test]
+    fn pinyin_voice_tokenises_zh() {
+        // 你好 → ㄋ ㄧ 2 ㄏ ㄠ 3, bracketed by the boundary token.
+        assert_eq!(
+            zh_voice().text_to_tokens("你好").unwrap(),
+            vec![0, 73, 127, 172, 88, 108, 169, 0]
+        );
+    }
+
+    #[test]
+    fn pinyin_voice_tokenises_without_any_espeak_data() {
+        // The fixture table is the only data a pinyin voice needs; there is no
+        // espeak core, dictionary or accent in this constructor.
+        assert_eq!(zh_voice().text_to_tokens("你好").unwrap().len(), 8);
+    }
+
+    #[test]
+    fn pinyin_voice_caps_at_style_rows() {
+        let v = zh_voice();
+        let long = "好".repeat(STYLE_ROWS * 2);
+        let toks = v.text_to_tokens(&long).unwrap();
+        assert!(toks.len() <= STYLE_ROWS, "token count {} exceeds style rows", toks.len());
+        assert_eq!(toks.first(), Some(&0));
+        assert_eq!(toks.last(), Some(&0));
+        assert!(toks.len() > 2, "some Chinese must survive truncation");
     }
 
     #[test]
     fn vocab_has_no_duplicate_chars_or_ids() {
-        let mut chars = std::collections::HashSet::new();
-        let mut ids = std::collections::HashSet::new();
-        for &(c, i) in VOCAB {
-            assert!(chars.insert(c), "duplicate char {c:?} in VOCAB");
-            assert!(ids.insert(i), "duplicate id {i} in VOCAB");
+        for (label, pairs) in
+            [("ipa", KokoroVocab::V1.pairs()), ("zh", KokoroVocab::V1_1Zh.pairs())]
+        {
+            let mut chars = std::collections::HashSet::new();
+            let mut ids = std::collections::HashSet::new();
+            for &(c, i) in pairs {
+                assert!(chars.insert(c), "duplicate char {c:?} in {label} vocab");
+                assert!(ids.insert(i), "duplicate id {i} in {label} vocab");
+            }
         }
-        assert_eq!(VOCAB.len(), 114, "Kokoro vocab is 114 entries (hexgrad/Kokoro-82M)");
+        assert_eq!(
+            KokoroVocab::V1.pairs().len(),
+            114,
+            "Kokoro vocab is 114 entries (hexgrad/Kokoro-82M)"
+        );
     }
 
     #[test]
@@ -401,7 +562,12 @@ mod tests {
     fn new_rejects_wrong_size_style_pack() {
         let dir = std::env::temp_dir().join("fono-kokoro-bad-style");
         std::fs::create_dir_all(&dir).unwrap();
-        let err = KokoroVoice::new(vec![0.0; 10], "en-us", &dir).expect_err("must reject");
+        let err = KokoroVoice::new(
+            KokoroVocab::V1,
+            vec![0.0; 10],
+            KokoroFrontend::Espeak { voice: "en-us".into(), data_dir: dir },
+        )
+        .expect_err("must reject");
         assert!(err.to_string().contains("style pack"), "{err}");
     }
 
@@ -439,8 +605,12 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::create_dir_all(dir.join("espeak")).unwrap();
         std::fs::copy(&dict, dir.join("espeak").join("en_dict")).expect("stage en_dict");
-        let engine =
-            KokoroLocal::load(model, style, "en-us", dir.join("espeak")).expect("load KokoroLocal");
+        let engine = KokoroLocal::load(
+            model,
+            style,
+            KokoroFrontend::Espeak { voice: "en-us".into(), data_dir: dir.join("espeak") },
+        )
+        .expect("load KokoroLocal");
 
         let rt = tokio::runtime::Runtime::new().unwrap();
         let audio = rt

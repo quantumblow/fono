@@ -361,7 +361,9 @@ pub fn load_engine(voices_dir: &Path, voice: &Voice) -> Result<Arc<dyn TextToSpe
         // The catalog declares the espeak accent for Kokoro (no sidecar);
         // default to en-us so a malformed entry still phonemizes English.
         let accent = voice.espeak_voice.clone().unwrap_or_else(|| "en-us".to_string());
-        let engine = KokoroLocal::load(&model_path, &style_path, accent, espeak_dir)?;
+        let frontend =
+            crate::kokoro::KokoroFrontend::Espeak { voice: accent, data_dir: espeak_dir };
+        let engine = KokoroLocal::load(&model_path, &style_path, frontend)?;
         return Ok(Arc::new(engine));
     }
     let config = voice.config.as_ref().ok_or_else(|| {
