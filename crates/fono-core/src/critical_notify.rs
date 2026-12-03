@@ -32,6 +32,7 @@ use std::collections::HashSet;
 use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+#[cfg(not(test))]
 use crate::notify::{self, Urgency};
 
 /// Auto-reset window: if no [`reset_session_flag`] call arrives within
@@ -451,20 +452,29 @@ pub fn notify_actionable(
 }
 
 fn fire(stage: Stage, provider: &'static str, class: ErrorClass, details: &str) {
-    // Leave a timestamped trail: the popup itself is gone in seconds,
-    // the journal line is what an investigation can follow later.
-    tracing::warn!(
-        "critical notification: stage={} provider={provider} class={class:?}",
-        stage.as_str()
-    );
-    let (summary, body) = render(stage, provider, class, details);
+    // Unit-test builds stop at the recorder. The suite exercises every
+    // class with fixture providers ("groq", "cartesia"), and sending
+    // those to the real notification daemon puts fake key-rejection
+    // popups on the developer's desktop while `cargo test` runs.
     #[cfg(test)]
     {
+        let (_, body) = render(stage, provider, class, details);
         if let Ok(mut rec) = TEST_RECORDER.lock() {
-            rec.push((stage, provider, class, body.clone()));
+            rec.push((stage, provider, class, body));
         }
     }
-    notify::send(&summary, &body, "dialog-error", 10_000, Urgency::Critical);
+
+    // Leave a timestamped trail: the popup itself is gone in seconds,
+    // the journal line is what an investigation can follow later.
+    #[cfg(not(test))]
+    {
+        let (summary, body) = render(stage, provider, class, details);
+        tracing::warn!(
+            "critical notification: stage={} provider={provider} class={class:?}",
+            stage.as_str()
+        );
+        notify::send(&summary, &body, "dialog-error", 10_000, Urgency::Critical);
+    }
 }
 
 #[allow(clippy::too_many_lines)]

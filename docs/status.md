@@ -1,22 +1,28 @@
 # Fono — Project Status
 Last updated: 2026-12-03
 
-## 2026-12-03 — Notifications only name backends the config runs
+## 2026-12-03 — Test builds no longer pop key notifications
 
-Key popups such as "STT key rejected (groq)" could appear on a machine that never
-chose a cloud backend. The notifier now takes an allow-list from the live config
-— STT, polish, assistant and TTS — and drops anything else, logging
-`critical_notify: suppressed (provider … is not configured)` instead. The daemon
-installs the list at startup and after every reload; `fono speak` and
-`fono summarize` install it from their own config.
+The recurring `STT/Polish key rejected (groq)` and `TTS key missing (cartesia)`
+popups came from Fono's own test suite. `critical_notify`'s fixtures exercise
+every error class with those provider names, and `fire()` sent them through
+`notify::send` for real — so `cargo test` and `./tests/check.sh` put fake key
+errors on the desktop even though the config was local-only. Unit-test builds
+now stop at the test recorder, and `notify::send` itself is a no-op inside any
+`cargo test` binary (recognised by its `deps/<crate>-<hash>` path), which covers
+the `fono-stt` and `fono` test binaries too.
 
-Local backends and injection tools have no catalogue entry and stay eligible, so
-a local failure still notifies.
+Two defences came out of the same investigation:
 
-Every notification that does fire now leaves a warn line with stage, provider and
-class (`critical notification: stage=… provider=… class=…`), so a future report
-has a timestamped trail in `/var/log/fono.log` or the journal instead of only the
-popup.
+- The notifier only names backends the live config runs. A catalogue backend the
+  config does not select is logged (`critical_notify: suppressed (provider …
+  is not configured)`) instead of shown. The daemon installs the list at startup
+  and after every reload; `fono speak` and `fono summarize` install it from their
+  own config. Local backends and injection tools have no catalogue entry, so
+  they are never gated.
+- Every notification that does fire logs its stage, provider and class, so a
+  future report leaves a timestamped trail in `/var/log/fono.log` or the journal
+  instead of only a popup.
 
 ## 2026-12-03 — The tray survives a slow login
 

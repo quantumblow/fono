@@ -45,6 +45,35 @@ impl Urgency {
     }
 }
 
+/// Whether this process is a `cargo test` / `cargo bench` binary.
+///
+/// Those live at `target/<profile>/deps/<crate>-<16 hex digits>`. Test
+/// fixtures exercise every notification class with made-up providers
+/// (`groq`, `cartesia`), and sending them for real puts fake
+/// key-rejection popups on the developer's desktop while the suite
+/// runs. Detecting the binary shape keeps every crate's tests quiet
+/// without threading a flag through each one.
+fn under_test_harness() -> bool {
+    static CACHE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHE.get_or_init(|| {
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let Some(parent) = exe.parent().and_then(std::path::Path::file_name) else {
+            return false;
+        };
+        if parent != "deps" {
+            return false;
+        }
+        let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) else {
+            return false;
+        };
+        stem.rsplit_once('-').is_some_and(|(_, hash)| {
+            hash.len() == 16 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+    })
+}
+
 /// Send a desktop notification. Fire-and-forget; failures are logged at
 /// `warn!` (Linux: missing `notify-send`; macOS/Windows: backend error)
 /// and never propagate to the caller.
@@ -53,6 +82,11 @@ impl Urgency {
 /// `audio-input-microphone`). `timeout_ms` is the popup duration; some
 /// notification daemons ignore it.
 pub fn send(summary: &str, body: &str, icon: &str, timeout_ms: u32, urgency: Urgency) {
+    if under_test_harness() {
+        tracing::debug!("notify::send: suppressed in a test binary ({summary})");
+        return;
+    }
+
     #[cfg(target_os = "linux")]
     {
         send_linux(summary, body, icon, timeout_ms, urgency);
@@ -167,6 +201,12 @@ mod tests {
                 std::env::set_var("PATH", p);
             }
         }
+    }
+
+    #[test]
+    fn test_binaries_are_detected() {
+        // Unit-test binaries run from `target/<profile>/deps/<crate>-<hash>`.
+        assert!(under_test_harness(), "test binaries must be recognised");
     }
 
     #[test]
