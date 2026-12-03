@@ -24,6 +24,11 @@ Two defences came out of the same investigation:
   future report leaves a timestamped trail in `/var/log/fono.log` or the journal
   instead of only a popup.
 
+`log_color_enabled()` is also pinned off in test builds. `cargo test` run in a
+real terminal leaves stderr a TTY, so the two `assistant_summary_*` tests saw
+ANSI bytes and failed there while CI (piped stderr) passed. The suite now behaves
+the same wherever it runs.
+
 ## 2026-12-03 — The tray survives a slow login
 
 The tray icon now appears whenever the desktop's tray host appears, not only if

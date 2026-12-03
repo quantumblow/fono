@@ -6098,12 +6098,23 @@ fn now_unix() -> i64 {
 /// escapes, we must not bake them into the message either.
 #[must_use]
 pub fn log_color_enabled() -> bool {
-    use std::sync::OnceLock;
-    static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("NO_COLOR").is_none()
-            && std::io::IsTerminal::is_terminal(&std::io::stderr())
-    })
+    // Test builds pin colour off. libtest captures assertions but leaves
+    // the real stderr fd in place, so `is_terminal()` is true when the
+    // suite runs in a terminal and false under CI — ANSI assertions would
+    // depend on where `cargo test` was started.
+    #[cfg(test)]
+    {
+        false
+    }
+    #[cfg(not(test))]
+    {
+        use std::sync::OnceLock;
+        static ENABLED: OnceLock<bool> = OnceLock::new();
+        *ENABLED.get_or_init(|| {
+            std::env::var_os("NO_COLOR").is_none()
+                && std::io::IsTerminal::is_terminal(&std::io::stderr())
+        })
+    }
 }
 
 /// ANSI yellow wrap, used to flag slow pipeline stages in the
@@ -6624,9 +6635,9 @@ mod tests {
             aborted: false,
             speaker: None,
         };
-        // Tests run with stderr piped (non-TTY), so `log_color_enabled()`
-        // is false: numbers are plain, no colour, no marker — even the
-        // slow 1284 ms tool exec.
+        // Test builds pin colour off (`log_color_enabled`), so numbers
+        // are plain, no colour, no marker — even the slow 1284 ms tool
+        // exec.
         let line = format_assistant_summary(&m);
         assert_eq!(
             line,
@@ -6636,10 +6647,10 @@ mod tests {
 
     #[test]
     fn assistant_summary_clean_when_color_disabled() {
-        // Under `cargo test` stderr is a pipe, so `log_color_enabled()`
-        // is false: the summary must carry NO ANSI escape bytes and NO
-        // suffix marker — just bare `<n>ms` numbers — so a captured log
-        // (journald, file, `fono doctor` replay) is trivially parseable.
+        // Test builds pin colour off (`log_color_enabled`), so the
+        // summary must carry NO ANSI escape bytes and NO suffix marker —
+        // just bare `<n>ms` numbers — so a captured log (journald, file,
+        // `fono doctor` replay) is trivially parseable.
         // Use deliberately slow values so every threshold would fire if
         // colour were on.
         let m = AssistantTurnMetrics {
