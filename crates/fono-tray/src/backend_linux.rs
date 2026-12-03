@@ -15,13 +15,17 @@ use super::{
 use fono_core::notify::{self, Urgency};
 use ksni::{
     menu::{CheckmarkItem, StandardItem, SubMenu},
-    Handle, MenuItem, ToolTip, TrayMethods,
+    Handle, MenuItem, OfflineReason, ToolTip, TrayMethods,
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
 };
 use tokio::sync::mpsc;
 
 const MISSING_WATCHER_NOTIFICATION_TIMEOUT_MS: u32 = 20_000;
 const MISSING_WATCHER_NOTIFICATION_TITLE: &str = "Fono tray unavailable";
-const MISSING_WATCHER_NOTIFICATION_BODY: &str = "No StatusNotifierWatcher found. Start a tray host, e.g. Waybar tray, KDE tray, xfce4-panel, or snixembed, then restart Fono.";
+const MISSING_WATCHER_NOTIFICATION_BODY: &str = "No tray host (StatusNotifierWatcher) is running, so the Fono icon can't appear yet. Start one — GNOME AppIndicator extension, KDE tray, Waybar tray, xfce4-panel, or snixembed — and the icon joins it without a restart. Hotkeys and dictation are unaffected.";
 
 /// Notification body shown when zbus can't connect to the D-Bus
 /// session bus at all (typical symptom: "I/O error: No such file or
@@ -71,6 +75,12 @@ struct KsniTray {
     /// Reflected as a checkmark on the "Local LLM server" row of
     /// the unified "Servers" submenu.
     llm_server_enabled: bool,
+    /// Set while `org.kde.StatusNotifierWatcher` is absent from the
+    /// session bus. ksni keeps the service alive and re-registers when
+    /// the name appears; this flag lets the startup grace timer tell a
+    /// slow login (watcher arrives, flag clears) from a desktop that
+    /// has no tray host at all.
+    watcher_missing: Arc<AtomicBool>,
     actions: mpsc::UnboundedSender<TrayAction>,
 }
 
@@ -95,6 +105,24 @@ impl ksni::Tray for KsniTray {
 
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         vec![icon_for(self.state)]
+    }
+
+    /// Called by ksni when registration failed because no
+    /// `org.kde.StatusNotifierWatcher` exists yet, and again whenever
+    /// the watcher disappears. Returning `true` keeps the service
+    /// running: ksni watches the name and re-registers the item when a
+    /// tray host appears.
+    fn watcher_offline(&self, reason: OfflineReason) -> bool {
+        self.watcher_missing.store(true, Ordering::Relaxed);
+        tracing::debug!("tray: no StatusNotifierWatcher ({reason:?}); waiting for a tray host");
+        true
+    }
+
+    /// The watcher came (back) online. ksni re-registers the item right
+    /// after this returns.
+    fn watcher_online(&self) {
+        self.watcher_missing.store(false, Ordering::Relaxed);
+        tracing::debug!("tray: StatusNotifierWatcher is back; re-registering the item");
     }
 
     // Left-click/status activation. Sends the dedicated
@@ -182,15 +210,6 @@ pub fn spawn(
         )
         .await
         {
-            Err(e) if is_missing_status_notifier_watcher(&e) => {
-                notify_missing_status_notifier_watcher();
-                tracing::warn!(
-                    "tray unavailable: no StatusNotifierWatcher is registered on the session bus; \
-                     start a tray host/watcher (for example KDE Plasma's tray, waybar with tray, \
-                     xfce4-panel, or snixembed). Dictation and the overlay continue without the \
-                     tray icon."
-                );
-            }
             Err(e) if is_missing_session_bus(&e) => {
                 notify_missing_session_bus();
                 tracing::warn!(
@@ -251,11 +270,6 @@ fn notify_generic_tray_error(err: &anyhow::Error) {
         MISSING_WATCHER_NOTIFICATION_TIMEOUT_MS,
         Urgency::Critical,
     );
-}
-
-fn is_missing_status_notifier_watcher(err: &anyhow::Error) -> bool {
-    let msg = err.to_string();
-    msg.contains("org.kde.StatusNotifierWatcher") || msg.contains("StatusNotifierWatcher")
 }
 
 /// Detect the "can't reach the D-Bus session bus at all" failure
@@ -427,6 +441,15 @@ async fn run(
     let initial_mcp_enabled = mcp_enabled_provider();
     let initial_wyoming_enabled = wyoming_enabled_provider();
     let initial_llm_enabled = llm_enabled_provider();
+    // ksni registers the item with `org.kde.StatusNotifierWatcher` and
+    // watches that name for the life of the process. By default it
+    // treats "watcher not there yet" as fatal, which loses the race
+    // against a desktop session that starts the shell after the
+    // autostarted apps. `assume_sni_available(true)` routes that case
+    // to `KsniTray::watcher_offline` and keeps the service alive, so
+    // the item registers the moment the watcher appears — including a
+    // tray host the user starts later in the session.
+    let watcher_missing = Arc::new(AtomicBool::new(false));
     let model = KsniTray {
         tooltip,
         state: TrayState::Idle,
@@ -444,18 +467,32 @@ async fn run(
         mcp_server_enabled: initial_mcp_enabled,
         wyoming_server_enabled: initial_wyoming_enabled,
         llm_server_enabled: initial_llm_enabled,
+        watcher_missing: Arc::clone(&watcher_missing),
         actions,
     };
 
-    // `TrayMethods::spawn` connects to the session bus, registers
-    // with `org.kde.StatusNotifierWatcher`, and returns a handle.
-    // On hosts without a watcher (no DISPLAY, no D-Bus session
-    // bus, etc.) this errors immediately — we surface it as a
-    // warn! and let the rest of the daemon run unaffected.
-    let handle: Handle<KsniTray> =
-        model.spawn().await.map_err(|e| anyhow::anyhow!("ksni::Tray::spawn failed: {e}"))?;
+    let handle: Handle<KsniTray> = model
+        .assume_sni_available(true)
+        .spawn()
+        .await
+        .map_err(|e| anyhow::anyhow!("ksni::Tray::spawn failed: {e}"))?;
 
-    tracing::debug!("tray icon ready (SNI)");
+    // A desktop with no tray host at all still deserves one answer, but
+    // only after a slow login has had its chance: the watcher normally
+    // appears a few seconds in, and warning immediately is what made
+    // every login look broken.
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        if watcher_missing.load(Ordering::Relaxed) {
+            notify_missing_status_notifier_watcher();
+            tracing::warn!(
+                "tray: no tray host after a minute; the icon appears once one starts. \
+                 Hotkeys and dictation are unaffected"
+            );
+        }
+    });
+
+    tracing::debug!("tray service running (SNI)");
 
     // Poll providers every 2 seconds and push the diff into the
     // ksni model. Cheap (history read + a config snapshot read)

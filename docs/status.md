@@ -1,5 +1,26 @@
 # Fono — Project Status
-Last updated: 2026-12-02
+Last updated: 2026-12-03
+
+## 2026-12-03 — The tray survives a slow login
+
+The tray icon now appears whenever the desktop's tray host appears, not only if
+it was already running when Fono started. On GNOME the
+`org.kde.StatusNotifierWatcher` name is owned by a shell extension that comes up
+a few seconds after the autostarted apps, so Fono could lose that race, stay
+icon-less for the whole session, and show a "Fono tray unavailable" popup on
+every login.
+
+- The Linux backend spawns the SNI service with `assume_sni_available(true)`.
+  ksni keeps the service alive while the watcher is missing and re-registers the
+  item when the name comes back, which also covers a shell restart and a tray
+  host the user starts later in the session.
+- The missing-tray-host notice moved to a 60-second grace check, so a slow login
+  stays quiet. When no host exists, the notice says the icon appears once one
+  starts, without a restart.
+
+Verified on a private session bus: Fono starts with no watcher, keeps running,
+and a watcher started five seconds later receives the item registration.
+release-slim 26,566,080 B (25.34 MiB) against the 28 MiB gate.
 
 ## 2026-12-02 — Chinese replies move to an audited Kokoro voice tier
 
