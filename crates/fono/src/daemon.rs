@@ -154,6 +154,10 @@ pub async fn run(paths: &Paths, verbosity: Verbosity) -> Result<()> {
     // `"auto"` default so debug overrides via the shell still win.
     apply_inject_backend_env(&config.inject);
     let config = Arc::new(config);
+    // Only the backends this config actually runs may raise a key/backend
+    // notification. Anything else means stale config somewhere, and a
+    // popup about it would name a provider the user never chose.
+    fono_core::critical_notify::allow_providers_from_config(&config);
     print_banner(paths, &config, verbosity);
 
     // Best-effort, non-blocking voice-discovery refresh at daemon start.

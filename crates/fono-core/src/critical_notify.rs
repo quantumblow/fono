@@ -29,7 +29,7 @@
 //! the full contract.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 use crate::notify::{self, Urgency};
@@ -256,6 +256,55 @@ static LAST_FIRED_AT: Mutex<Option<Instant>> = Mutex::new(None);
 /// cascade cap (see module docs).
 static SESSION_HAS_FIRED: Mutex<bool> = Mutex::new(false);
 
+/// Backends a notification may name, taken from the config the process
+/// is actually running. `None` means "not installed" and lets every
+/// provider through (the wizard, `doctor`, tests — surfaces that are
+/// not running a pipeline).
+static ALLOWED_PROVIDERS: RwLock<Option<HashSet<&'static str>>> = RwLock::new(None);
+
+/// Restrict key/backend notifications to the backends this process
+/// actually runs.
+///
+/// A notification about a backend the user never selected is noise at
+/// best and a symptom of stale config at worst: it names a provider
+/// (and asks for a key) the user is not using. The daemon installs the
+/// set from the live config at startup and after every reload; the
+/// CLI installs it after loading its config. Unset (the default) keeps
+/// every provider eligible, so onboarding screens are unaffected.
+pub fn allow_providers(providers: impl IntoIterator<Item = &'static str>) {
+    if let Ok(mut g) = ALLOWED_PROVIDERS.write() {
+        *g = Some(providers.into_iter().collect());
+    }
+}
+
+/// Install the allow-list from `cfg`: the active STT, polish, assistant
+/// and TTS backends.
+pub fn allow_providers_from_config(cfg: &crate::config::Config) {
+    use crate::providers::{llm_backend_str, stt_backend_str, tts_backend_str};
+    allow_providers([
+        stt_backend_str(&cfg.stt.backend),
+        llm_backend_str(&cfg.polish.backend),
+        llm_backend_str(&cfg.assistant.backend),
+        tts_backend_str(&cfg.tts.backend),
+    ]);
+}
+
+/// Drop the allow-list so every provider is eligible again.
+pub fn clear_allowed_providers() {
+    if let Ok(mut g) = ALLOWED_PROVIDERS.write() {
+        *g = None;
+    }
+}
+
+/// Whether `provider` is a catalogue backend the allow-list rejects.
+/// Local backends and injection tools never resolve to a catalogue
+/// entry, so they are always eligible.
+fn blocked_by_allow_list(provider: &str) -> bool {
+    let allowed = ALLOWED_PROVIDERS.read().ok().and_then(|g| g.clone());
+    let Some(allowed) = allowed else { return false };
+    crate::provider_catalog::find(provider).is_some() && !allowed.contains(provider)
+}
+
 /// In-memory recorder used only by tests + the dedup-test hook. Stays
 /// empty in production builds.
 #[cfg(test)]
@@ -295,6 +344,20 @@ pub fn notify(stage: Stage, provider: &'static str, class: ErrorClass, details: 
         tracing::debug!(
             "critical_notify: skip RateLimit (handled by rate_limit_notify) \
              stage={} provider={provider}",
+            stage.as_str(),
+        );
+        return false;
+    }
+
+    // A backend the process is not configured to use cannot produce a
+    // failure the user needs to act on. Suppressing it here also leaves
+    // a breadcrumb: if this ever fires, something built a backend the
+    // config does not name.
+    if blocked_by_allow_list(provider) {
+        let snippet: String = details.lines().next().unwrap_or("").chars().take(160).collect();
+        tracing::warn!(
+            "critical_notify: suppressed (provider {provider} is not configured) \
+             stage={} class={class:?}: {snippet}",
             stage.as_str(),
         );
         return false;
@@ -388,6 +451,12 @@ pub fn notify_actionable(
 }
 
 fn fire(stage: Stage, provider: &'static str, class: ErrorClass, details: &str) {
+    // Leave a timestamped trail: the popup itself is gone in seconds,
+    // the journal line is what an investigation can follow later.
+    tracing::warn!(
+        "critical notification: stage={} provider={provider} class={class:?}",
+        stage.as_str()
+    );
     let (summary, body) = render(stage, provider, class, details);
     #[cfg(test)]
     {
@@ -589,6 +658,7 @@ mod tests {
     fn fresh() -> std::sync::MutexGuard<'static, ()> {
         let g = TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         reset_session_flag();
+        clear_allowed_providers();
         let _ = drain_test_recorder();
         g
     }
@@ -859,5 +929,55 @@ mod tests {
         assert!(summary.contains("groq"));
         assert!(summary.contains("STT"));
         assert!(body.contains("groq"));
+    }
+
+    #[test]
+    fn unconfigured_cloud_provider_is_suppressed() {
+        let _g = fresh();
+        allow_providers(["local", "none"]);
+        let fired = notify(
+            Stage::Stt,
+            "groq",
+            ErrorClass::Auth,
+            "groq STT 401 Unauthorized: Invalid API Key",
+        );
+        assert!(!fired, "a backend the config does not name must not notify");
+        assert!(drain_test_recorder().is_empty());
+    }
+
+    #[test]
+    fn configured_cloud_provider_still_notifies() {
+        let _g = fresh();
+        allow_providers(["groq"]);
+        let fired = notify(
+            Stage::Stt,
+            "groq",
+            ErrorClass::Auth,
+            "groq STT 401 Unauthorized: Invalid API Key",
+        );
+        assert!(fired);
+        assert_eq!(drain_test_recorder().len(), 1);
+    }
+
+    #[test]
+    fn non_catalogue_provider_is_never_gated() {
+        let _g = fresh();
+        allow_providers(["local"]);
+        let fired =
+            notify(Stage::Inject, "clipboard-paste/arboard", ErrorClass::Other, "inject failed");
+        assert!(fired, "injection tools have no provider catalogue entry");
+    }
+
+    #[test]
+    fn allow_list_comes_from_the_live_config() {
+        let _g = fresh();
+        let mut cfg = crate::config::Config::default();
+        cfg.stt.backend = crate::config::SttBackend::Groq;
+        allow_providers_from_config(&cfg);
+        // The selected STT backend is allowed; a TTS backend that the
+        // config never chose is not.
+        assert!(notify(Stage::Stt, "groq", ErrorClass::Auth, "groq STT 401"));
+        reset_session_flag();
+        assert!(!notify(Stage::Tts, "cartesia", ErrorClass::MissingKey, "missing key"));
     }
 }

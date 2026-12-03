@@ -1096,6 +1096,7 @@ async fn summarize_cmd(
     }
 
     let cfg = fono_core::Config::load(&paths.config_file())?;
+    fono_core::critical_notify::allow_providers_from_config(&cfg);
     let secrets = fono_core::Secrets::load(&paths.secrets_file()).unwrap_or_default();
 
     let summary =

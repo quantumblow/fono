@@ -1,6 +1,23 @@
 # Fono — Project Status
 Last updated: 2026-12-03
 
+## 2026-12-03 — Notifications only name backends the config runs
+
+Key popups such as "STT key rejected (groq)" could appear on a machine that never
+chose a cloud backend. The notifier now takes an allow-list from the live config
+— STT, polish, assistant and TTS — and drops anything else, logging
+`critical_notify: suppressed (provider … is not configured)` instead. The daemon
+installs the list at startup and after every reload; `fono speak` and
+`fono summarize` install it from their own config.
+
+Local backends and injection tools have no catalogue entry and stay eligible, so
+a local failure still notifies.
+
+Every notification that does fire now leaves a warn line with stage, provider and
+class (`critical notification: stage=… provider=… class=…`), so a future report
+has a timestamped trail in `/var/log/fono.log` or the journal instead of only the
+popup.
+
 ## 2026-12-03 — The tray survives a slow login
 
 The tray icon now appears whenever the desktop's tray host appears, not only if

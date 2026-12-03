@@ -1180,6 +1180,7 @@ impl SessionOrchestrator {
             .ok_or_else(|| anyhow::anyhow!("orchestrator built without Paths; cannot reload"))?
             .clone();
         let cfg = Config::load(&paths.config_file()).context("reload: read config")?;
+        fono_core::critical_notify::allow_providers_from_config(&cfg);
         let secrets = Secrets::load(&paths.secrets_file()).context("reload: read secrets")?;
         // Re-apply `[inject].backend` so `fono use inject …` takes
         // effect without a daemon restart. Idempotent on the `"auto"`

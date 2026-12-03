@@ -51,6 +51,7 @@ pub const MAX_SENTENCE_CHARS: usize = 200;
 /// configured default is used.
 pub async fn run(paths: &Paths, out: Option<PathBuf>, voice: Option<String>) -> Result<()> {
     let cfg = Config::load(&paths.config_file())?;
+    fono_core::critical_notify::allow_providers_from_config(&cfg);
     let secrets = Secrets::load(&paths.secrets_file()).unwrap_or_default();
 
     let tts_arc =
